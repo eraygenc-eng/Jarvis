@@ -92,7 +92,7 @@ class ResearchState:
     # Number of research model cycles
     step_count: int = 0
 
-    max_steps: int = 20
+    max_steps: int | None = 20
     max_sites: int = 6
 
 
@@ -305,7 +305,7 @@ class ResearchState:
     # Blocking endless browsing loop
     def record_step(self) -> bool:
 
-        if self.step_count >= self.max_steps:
+        if self.max_steps is not None and self.step_count >= self.max_steps:
             return False
 
         # Count this research action
@@ -331,7 +331,7 @@ class ResearchState:
             return True # Has to stop
 
 
-        if self.step_count >= self.max_steps:
+        if self.max_steps is not None and self.step_count >= self.max_steps:
             self.finished = True
             self.finish_reason = "max_steps_reached"
             return True # Has to stop

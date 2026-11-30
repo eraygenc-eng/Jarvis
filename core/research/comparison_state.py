@@ -381,6 +381,8 @@ class ComparisonState:
     # Notes about the staging result
     staging_notes: str | None = None
 
+    list_flight_offers: bool = False
+
 
     def __post_init__(self) -> None:
         # Create a state for every planned source
@@ -662,6 +664,9 @@ class ComparisonState:
         return terminal
 
     def is_ready_to_return(self) -> bool:
+
+        if self.list_flight_offers:
+            return self.coverage_complete()
 
         if self.category == "flight":
             return self.coverage_complete()

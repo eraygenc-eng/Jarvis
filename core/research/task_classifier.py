@@ -1,5 +1,6 @@
 import re
 from enum import Enum
+from core.flight.route_extractor import HYPHEN_ROUTE_PATTERN, TURKISH_ROUTE_PATTERN
 
 
 class TaskType(str, Enum):
@@ -296,5 +297,22 @@ def is_flight_request(prompt: str) -> bool:
         for keyword in FLIGHT_REQUEST_KEYWORDS
     )
 
-    # Both conditions must be true
-    return has_flight_topic and has_flight_request
+    if has_flight_topic and has_flight_request:
+        return True
+
+    # Infer a flight search from a route and a ticket request.
+    if not contains_keyword(prompt, "bilet"):
+        return False
+
+    other_ticket_types = ("tren", "otobüs", "feribot", "konser", "sinema", "tiyatro", "maç")
+    if any(contains_keyword(prompt, word) for word in other_ticket_types):
+        return False
+
+    ticket_actions = ("bak", "bul", "ara", "arıyorum", "listele", "karşılaştır", "en ucuz", "en uygun", "al")
+    if not any(contains_keyword(prompt, word) for word in ticket_actions):
+        return False
+
+    return bool(
+        TURKISH_ROUTE_PATTERN.search(prompt)
+        or HYPHEN_ROUTE_PATTERN.search(prompt)
+    )

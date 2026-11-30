@@ -17,7 +17,7 @@ TURKISH_ROUTE_PATTERN = re.compile(
 # Match routes separated by a hyphen
 HYPHEN_ROUTE_PATTERN = re.compile(
     r"(?P<departure>[^\W\d_]+)\s*[-–—]\s*"
-    r"(?P<arrival>[^\W\d_]+)\s+arası\b",
+    r"(?P<arrival>[^\W\d_]+)(?=\s+(?:arası|için)\b|\s*$)",
     re.IGNORECASE,
 )
 
