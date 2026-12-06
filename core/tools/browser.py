@@ -1,4 +1,5 @@
 import re
+import json
 import asyncio
 
 from typing import Literal
@@ -53,6 +54,7 @@ class BrowserManager:
                         "-y",
                         "@playwright/mcp@0.0.80",
                         "--isolated",
+                        "--caps=vision",
                         *(["--headless"] if headless else []),
                     ],
                     "transport": "stdio",
@@ -617,6 +619,110 @@ class BrowserManager:
         )
 
         return True
+
+
+    async def _activate_enuygun_control(self, control: str) -> CallToolResult:
+        searching = control == "search"
+        label = "Ucuz bilet bul" if searching else "Yolcu Sayısı, Kabin"
+        target = (
+            'role=button[name=/^ucuz bilet bul/i]'
+            if searching
+            else 'role=combobox[name=/yolcu say[ıi]s[ıi]/i]'
+        )
+
+        point_script = r"""(element) => {
+            if (
+                window !== window.top ||
+                !["enuygun.com", "www.enuygun.com"].includes(location.hostname) ||
+                location.pathname.replace(/\/$/, "") !== "/ucak-bileti"
+            ) {
+                return { status: "wrong_page" };
+            }
+
+            const searching = __SEARCHING__;
+            const confirmVisible = [...document.querySelectorAll('button, [role="button"]')]
+                .some((button) =>
+                    /^tamam$/i.test((button.innerText || "").trim()) &&
+                    button.getClientRects().length > 0 &&
+                    getComputedStyle(button).visibility === "visible"
+                );
+            const panelOpen = confirmVisible ||
+                (!searching && element.getAttribute("aria-expanded") === "true");
+
+            if (panelOpen) {
+                return { status: searching ? "confirm_passengers" : "panel_open" };
+            }
+
+            if (element.matches(':disabled, [aria-disabled="true"]')) {
+                return { status: "no_point" };
+            }
+
+            element.scrollIntoView({ block: "nearest", inline: "nearest" });
+            const rect = element.getBoundingClientRect();
+            const left = Math.max(rect.left, 0);
+            const right = Math.min(rect.right, window.innerWidth);
+            const top = Math.max(rect.top, 0);
+            const bottom = Math.min(rect.bottom, window.innerHeight);
+
+            if (right <= left || bottom <= top) {
+                return { status: "no_point" };
+            }
+
+            const columns = searching ? [0.85, 0.65, 0.45] : [0.15, 0.30, 0.50];
+            for (const column of columns) {
+                for (const row of [0.50, 0.30, 0.70]) {
+                    const x = Math.floor(left + (right - left) * column);
+                    const y = Math.floor(top + (bottom - top) * row);
+                    if (element.contains(document.elementFromPoint(x, y))) {
+                        return { status: "ready", x, y };
+                    }
+                }
+            }
+
+            return { status: "no_point" };
+        }""".replace("__SEARCHING__", "true" if searching else "false")
+
+        result = await self.session.call_tool(
+            "browser_evaluate",
+            arguments={"element": label, "target": target, "function": point_script},
+        )
+        text = "\n".join(block.text for block in result.content if block.type == "text")
+
+        if result.isError:
+            print(f"[EnuygunForm] {control}: {text[:300]}")
+            return result
+
+        header = re.search(r"(?im)^### (?:Result|Evaluation result)[ \t]*\r?$", text)
+        try:
+            point, _ = json.JSONDecoder().raw_decode(
+                text[header.end():].lstrip() if header else ""
+            )
+        except json.JSONDecodeError:
+            point = {}
+
+        if not isinstance(point, dict):
+            point = {}
+
+        status = point.get("status")
+        if status == "ready":
+            print(f"[EnuygunForm] {control} -> mouse ({point['x']}, {point['y']})")
+            return await self.session.call_tool(
+                "browser_mouse_click_xy",
+                arguments={"x": point["x"], "y": point["y"], "button": "left"},
+            )
+
+        messages = {
+            "confirm_passengers": "Önce yolcu panelindeki Tamam düğmesine tıkla.",
+            "panel_open": "Yolcu paneli açık. Yolcu sayısını ayarla ve Tamam'a tıkla.",
+            "no_point": f"{label} için açıkta kalan bir tıklama noktası bulunamadı.",
+            "wrong_page": "Enuygun uçuş arama formu görünür durumda değil.",
+        }
+        message = messages.get(status, "Enuygun tıklama koordinatı okunamadı.")
+        print(f"[EnuygunForm] {control}: {message}")
+        return CallToolResult(
+            content=[TextContent(type="text", text=message)],
+            isError=status != "panel_open",
+        )
     
 
     async def _track_browser_action(self, request, handler):
@@ -691,6 +797,26 @@ class BrowserManager:
 
             # Get the controller only when research is active
             controller = self._get_research_controller()
+
+            if (
+                controller is not None
+                and tool_name == "browser_tabs"
+                and arguments.get("action") == "new"
+            ):
+                return CallToolResult(
+                    content=[
+                        TextContent(
+                            type="text",
+                            text=(
+                                "Use browser_navigate with the site's URL to start "
+                                "a new source. It opens a new tab automatically. "
+                                "If the site is already open in the current tab, "
+                                "continue working in that tab."
+                            ),
+                        )
+                    ],
+                    isError=True,
+                )
 
             # Guard only real web navigation during active research
             if (
@@ -799,6 +925,7 @@ class BrowserManager:
                     search_button = element in {
                         "google flights search button",
                         "google flights ara button",
+                        "google flights ara düğmesi",
                     }
 
                     if on_google_flights and search_button:
@@ -807,14 +934,54 @@ class BrowserManager:
                         )
                         print("[GoogleFlightsSearch] Arama düğmesi adıyla hedeflendi")
 
+                    elif on_google_flights and any(
+                        word in element for word in ("return", "dönüş")
+                    ):
+                        date_match = re.search(
+                            r"\b(\d{1,2})\s+"
+                            r"(Ocak|Şubat|Mart|Nisan|Mayıs|Haziran|Temmuz|"
+                            r"Ağustos|Eylül|Ekim|Kasım|Aralık)\s+"
+                            r"(\d{4})\b",
+                            str(arguments.get("element", "")),
+                            re.IGNORECASE,
+                        )
+                        if date_match:
+                            day, month, year = date_match.groups()
+                            arguments["target"] = (
+                                rf"role=button[name=/^{int(day)}\s+"
+                                rf"{month}\s+{year}\b/i]"
+                            )
+                            print(f"[GoogleFlightsReturn] target={arguments['target']}")
+
+
+            enuygun_control = None
+
+            if (
+                tool_name == "browser_click"
+                and observation is not None
+                and self._get_source_from_url(observation.page_url) == "enuygun.com"
+                and page.path.rstrip("/") == "/ucak-bileti"
+            ):
+                if "ucuz bilet bul" in element or "enuygun search button" in element:
+                    enuygun_control = "search"
+                elif any(
+                    label in element
+                    for label in ("yolcu sayısı", "passenger selector", "passenger field")
+                ) and not any(
+                    label in element
+                    for label in ("tamam", "onay", "artır", "azalt", "confirm", "increase", "decrease")
+                ):
+                    enuygun_control = "passengers"
 
             # Invalidate the snapshot only when the action may change the page
             if self._browser_action_may_change_page(tool_name):
                 self._page_changed = True
                 self.observations.invalidate_current()
 
-            # Run the real Playwright action
-            response = await handler(request)
+            if enuygun_control is None:
+                response = await handler(request)
+            else:
+                response = await self._activate_enuygun_control(enuygun_control)
 
             click_label = str(arguments.get("element", "")).casefold()
             if tool_name == "browser_click" and (
@@ -1636,7 +1803,11 @@ class BrowserManager:
         self.tools = [
             existing_tool
             for existing_tool in self.tools
-            if existing_tool.name != "browser_snapshot"
+            
+            if (
+                existing_tool.name != "browser_snapshot"
+                and not existing_tool.name.startswith("browser_mouse_")
+            )
         ]
 
         self.tools.append(browser_snapshot)
