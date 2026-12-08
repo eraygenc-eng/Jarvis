@@ -85,6 +85,8 @@ class SourceResearchState:
     best_public_result_id: str | None = None
     best_conditional_result_id: str | None = None
 
+    flight_listing_observation_id: str | None = None
+
     def is_terminal(self) -> bool:
         return self.status in {
             SourceStatus.COMPLETED,
@@ -466,31 +468,38 @@ class ComparisonState:
         source: str,
         status: SourceStatus,
         reason: str | None = None,
+        *,
+        flight_listing_observation_id: str | None = None,
     ) -> bool:
         source_state = self.get_source_state(source)
-
         if source_state is None:
             return False
 
-        allowed_statuses = {
+        if status not in {
             SourceStatus.COMPLETED,
             SourceStatus.NO_RESULTS,
             SourceStatus.BLOCKED,
-            SourceStatus.LIMIT_REACHED
-        }
-
-        if status not in allowed_statuses:
+            SourceStatus.LIMIT_REACHED,
+        }:
             return False
 
-        # Successful research must contain a result
-        if (
-            status == SourceStatus.COMPLETED
-            and not source_state.result_ids
+        flight_listing_confirmed = (
+            self.list_flight_offers
+            and source_state.status == SourceStatus.RESEARCHING
+            and status == SourceStatus.COMPLETED
+            and bool(flight_listing_observation_id)
+        )
+
+        if status == SourceStatus.COMPLETED and not (
+            source_state.result_ids or flight_listing_confirmed
         ):
             return False
 
         source_state.status = status
         source_state.completion_reason = reason
+        source_state.flight_listing_observation_id = (
+            flight_listing_observation_id if flight_listing_confirmed else None
+        )
 
         if source not in self.checked_sources:
             self.checked_sources.append(source)
