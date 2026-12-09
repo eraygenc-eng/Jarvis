@@ -38,6 +38,16 @@ def read_ucuzabilet_calendar(page_text: str) -> tuple[list[str], str | None]:
     )
 
     next_ref = next_refs[0] if len(next_refs) == 1 else None
+    month_groups = re.findall(
+        rf'(?m)^[ \t]*- rowgroup "Month ({month_names}),[ \t]+(\d{{4}})"',
+        page_text,
+    )
+    if month_groups:
+        months = [f"{name} {year}" for name, year in month_groups]
+        next_ref = next_ref or (
+            ".react-datepicker .custom-header-area "
+            'button:has(svg[data-icon="arrow-right"]):enabled:visible'
+        )
     return months, next_ref
 
 
@@ -737,14 +747,13 @@ class BrowserManager:
             if tool_name == "browser_click":
                 target = arguments.get("target")
 
-                if isinstance(target, str):
-                    match = re.fullmatch(
-                        r"ref=([A-Za-z0-9_-]+)",
-                        target.strip()
+                match = re.fullmatch(
+                        r"ref=([A-Za-z0-9_-]+)|\[ref=([A-Za-z0-9_-]+)\]",
+                        target.strip(),
                     )
 
-                    if match:
-                        arguments["target"] = match.group(1)
+                if match:
+                        arguments["target"] = match.group(1) or match.group(2)
 
                         print(
                             f"[BrowserTarget] normalized: "
@@ -1276,44 +1285,64 @@ class BrowserManager:
                     print(f"[UcuzabiletFields] {line}")
 
                 if field_lines:
+                    if urlparse(page_url).path in {"", "/"}:
+                        form_targets = "\n".join(
+                            f'{label}: .ub-search-input-area '
+                            f'.MuiFormControl-root:has(label:text-is("{label}")) '
+                            'input[type="text"]:visible'
+                            for label in ("Yolcular", "Gidiş Tarihi", "Dönüş Tarihi")
+                        )
+                        adult_row = (
+                            '.MuiStack-root:has(> div > p:text-is("Yetişkin")):visible'
+                        )
+                        field_hint = (
+                            "Set the requested trip type and use ucuzabilet_select_airport "
+                            "for the confirmed origin and destination codes. "
+                            "Set passengers before dates. Use browser_click with these exact "
+                            "targets to open closed form controls:\n"
+                            f"{form_targets}\n"
+                            "In the open passenger panel, change only the requested counters. "
+                            "For Yetişkin, the plus and minus targets are:\n"
+                            f'{adult_row} button[aria-label="increment"]:visible\n'
+                            f'{adult_row} button[aria-label="decrement"]:visible\n'
+                            "Verify the passenger summary. Close the passenger panel with Uygula "
+                            "when present, otherwise click the Yolcular control again. "
+                            "In the open calendar, click the gridcell ref matching the full date. "
+                            "Use ucuzabilet_go_to_month if the month is beyond the visible months. "
+                            "After selecting the requested dates, click Uygula if visible. "
+                            "Verify the form values, then click Ara with target='#searchBar-searchButton'."
+                        )
+                    else:
+                        field_hint = (
+                            "Use the exact ref shown for the intended field. "
+                            "If the field is unclear, inspect it before typing."
+                        )
+
                     interactive_snapshot = (
-                        "Current input fields on Ucuzabilet. "
-                        "Use the exact ref shown for the intended field. "
-                        "If the field is unclear, inspect it before typing.\n"
+                        f"Current input fields on Ucuzabilet. {field_hint}\n"
                         + "\n".join(field_lines)
                         + "\n\n"
                         + interactive_snapshot
                     )
 
-            # Debug calendar controls on Ucuzabilet.
-            if "ucuzabilet.com" in page_url:
-                for label, content in (
-                    ("raw", page_text),
-                    ("filtered", interactive_snapshot),
-                ):
-                    lines = content.splitlines()
-
-                    calendar_indices = [
-                        i
-                        for i, line in enumerate(lines)
-                        if "kasım 2026" in line.casefold()
-                        and "uçak bileti" not in line.casefold()
-                        and not re.match(r"^\s*-\s*link\b", line)
-                        and len(line.strip()) < 100
-                    ]
-
-                    if not calendar_indices:
-                        print(f"[CalendarDebug] {label}: header NOT FOUND")
-                        continue
-
-                    calendar_index = calendar_indices[-1]
-
-                    print(f"[CalendarDebug] {label}: calendar found")
-
-                    for line in lines[
-                        max(0, calendar_index - 3):calendar_index + 85
-                    ]:
-                        print(f"[CalendarDebug] {label}: {line.strip()[:180]}")
+            if self._get_source_from_url(page_url) == "ucuzabilet.com":
+                calendar_lines = [
+                    line.strip()
+                    for line in page_text.splitlines()
+                    if re.match(
+                        r'^[ \t]*- (?:rowgroup "Month |gridcell "Choose |button "Uygula")',
+                        line,
+                    )
+                    and "[ref=" in line
+                    and "[disabled]" not in line
+                ]
+                if any(line.startswith('- gridcell "Choose ') for line in calendar_lines):
+                    interactive_snapshot = (
+                        "Ucuzabilet calendar. Click the ref of the requested full date.\n"
+                        + "\n".join(calendar_lines)
+                        + "\n\n"
+                        + interactive_snapshot
+                    )
 
             # Debug airport suggestions on Ucuzabilet.
             if "ucuzabilet.com" in page_url:
@@ -1799,6 +1828,132 @@ class BrowserManager:
                         return f"Yetişkin sayacı tıklanamadı: {detail[:350]}"
         
 
+        @tool
+        async def ucuzabilet_select_airport(
+            field: Literal["origin", "destination"], code: str
+        ) -> str:
+            """Select an airport on the Ucuzabilet homepage using its IATA code.
+
+            Take an interactive snapshot first. Use origin for Nereden and
+            destination for Nereye. Call this once for each airport.
+            """
+            code = code.strip().upper()
+            if not re.fullmatch(r"[A-Z]{3}", code):
+                return "Üç harfli bir IATA kodu gir."
+
+            label = {"origin": "Nereden?", "destination": "Nereye?"}[field]
+            field_target = (
+                ".ub-search-input-area "
+                f'.MuiFormControl-root:has(label:text-is("{label}")) '
+                'input[type="text"]:visible'
+            )
+            popup_input = (
+                'input:is([placeholder^="Ülke, Şehir, Havalimanı"], '
+                '[aria-label^="Ülke, Şehir, Havalimanı"]):visible'
+            )
+            editor_target = f"{popup_input}, body:not(:has({popup_input})) {field_target}"
+            focus = "Ucuzabilet uçuş arama formu"
+            option_pattern = re.compile(
+                rf"(?m)^[ \t]*- paragraph \[ref=([\w-]+)\]"
+                rf"(?: \[[^\]\r\n]+\])*:[ \t]*{re.escape(code)}[ \t]*$"
+            )
+            picker_pattern = re.compile(
+                r'(?m)^[ \t]*- textbox "Ülke, Şehir, Havalimanı[^"\r\n]*"'
+            )
+            selected_pattern = re.compile(
+                rf"(?m)^[ \t]*- textbox[^\r\n]*:[^\r\n]*\({re.escape(code)}\)[ \t]*$"
+            )
+
+            def current_observation():
+                observation_id = self.observations.current_observation_id
+                return self.observations.get(observation_id) if observation_id else None
+
+            def report(message):
+                print(f"[UcuzabiletAirportError] {field}={code} | {message}")
+                return message
+
+            async def action(name, **arguments):
+                self._page_changed = True
+                self.observations.invalidate_current()
+                result = await self.session.call_tool(name, arguments=arguments)
+                if result.isError:
+                    detail = "\n".join(
+                        block.text for block in result.content if block.type == "text"
+                    )
+                    return report(f"{label} {name} başarısız. {detail[:350]}")
+                return None
+
+            async with self._action_lock:
+                if self._waiting_for_human_verification:
+                    return "Tarayıcı kullanıcı doğrulaması bekliyor."
+
+                observation = current_observation()
+                if observation is None:
+                    await self._capture_snapshot(focus=focus, mode="full")
+                    observation = current_observation()
+                if (
+                    observation is None
+                    or self._get_source_from_url(observation.page_url) != "ucuzabilet.com"
+                    or urlparse(observation.page_url).path.rstrip("/")
+                ):
+                    return report("Ucuzabilet ana sayfasında güncel form bulunamadı.")
+
+                if picker_pattern.search(observation.page_text):
+                    error = await action("browser_press_key", key="Escape")
+                    if error:
+                        return error
+                    await self._capture_snapshot(focus=focus, mode="full")
+                    observation = current_observation()
+                    if observation is None or picker_pattern.search(observation.page_text):
+                        return report("Önce açık havalimanı panelini kapat.")
+
+                old_refs = set(option_pattern.findall(observation.page_text))
+                for name, arguments in (
+                    ("browser_click", {"element": label, "target": field_target}),
+                    ("browser_type", {
+                        "element": "Havalimanı araması",
+                        "target": editor_target,
+                        "text": code,
+                        "submit": False,
+                        "slowly": False,
+                    }),
+                ):
+                    error = await action(name, **arguments)
+                    if error:
+                        return error
+
+                for attempt in range(10):
+                    await self._capture_snapshot(focus=focus, mode="full")
+                    observation = current_observation()
+                    if (
+                        observation is None
+                        or self._get_source_from_url(observation.page_url) != "ucuzabilet.com"
+                        or urlparse(observation.page_url).path.rstrip("/")
+                    ):
+                        return report("Havalimanı önerilerini içeren güncel sayfa okunamadı.")
+                    refs = set(option_pattern.findall(observation.page_text)) - old_refs
+                    if len(refs) == 1:
+                        break
+                    if attempt < 9:
+                        await asyncio.sleep(0.3)
+                else:
+                    return report(f"{code} için tek bir havalimanı önerisi bulunamadı.")
+
+                error = await action(
+                    "browser_click", element=f"{code} havalimanı önerisi", target=refs.pop()
+                )
+                if error:
+                    return error
+
+                snapshot = await self._capture_snapshot(focus=focus, mode="interactive")
+                observation = current_observation()
+                if observation is None or not selected_pattern.search(observation.page_text):
+                    return report(f"{label} alanında ({code}) seçimi doğrulanamadı.")
+
+                print(f"[UcuzabiletAirport] {field}={code}")
+                return snapshot
+
+
         # Replace only the agent-facing snapshot tool.
         self.tools = [
             existing_tool
@@ -1813,6 +1968,7 @@ class BrowserManager:
         self.tools.append(browser_snapshot)
         self.tools.append(ucuzabilet_go_to_month)
         self.tools.append(ucuzabilet_set_adults)
+        self.tools.append(ucuzabilet_select_airport)
 
     async def stop(self):
         self.observations.invalidate_current()

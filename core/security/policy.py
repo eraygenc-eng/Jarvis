@@ -82,6 +82,7 @@ TOOL_PERMISSIONS = {
 
     "ucuzabilet_go_to_month": ToolPermission.ALLOW,
     "ucuzabilet_set_adults": ToolPermission.ALLOW,
+    "ucuzabilet_select_airport": ToolPermission.ALLOW,
 
 
     # Tools that need extra checks

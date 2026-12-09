@@ -13,11 +13,12 @@ from langchain.agents import create_agent
 from langchain.agents.middleware import (
     ModelFallbackMiddleware,
     before_model,
-    wrap_model_call
+    wrap_model_call,
+    wrap_tool_call,
 )
 
 from langgraph.checkpoint.memory import InMemorySaver
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 
 from core.llm.base import BaseLLM
 from core.context import RequestContext
@@ -281,6 +282,49 @@ class JarvisAgent:
             return await handler(request)
 
 
+        @wrap_tool_call
+        async def ucuzabilet_flight_tool_guard(request, handler):
+            state = self.current_comparison_state
+            call = request.tool_call
+            args = call["args"]
+
+            completes_search = (
+                call["name"] == "research_complete_source"
+                and str(args.get("outcome", "")).strip().casefold()
+                in {"completed", "no_results"}
+            )
+
+            if (
+                state is None
+                or not state.list_flight_offers
+                or str(args.get("source", "")).strip().casefold() != "ucuzabilet"
+                or not (call["name"] == "research_add_result" or completes_search)
+            ):
+                return await handler(request)
+
+            observation_id = (
+                args.get("observation_id")
+                or self.observation_store.current_observation_id
+                or ""
+            )
+            try:
+                observation = self.observation_store.require_current(observation_id)
+            except ValueError:
+                observation = None
+
+            if observation is None or not self._is_ucuzabilet_flight_results_url(
+                observation.page_url
+            ):
+                return ToolMessage(
+                    content=(
+                        "Submit the requested flight search on Ucuzabilet, "
+                        "then take a fresh snapshot of the results page."
+                    ),
+                    tool_call_id=call["id"],
+                )
+
+            return await handler(request)
+
         # Check if the model call is still needed
         @before_model(can_jump_to=["end"])
         def research_completion_guard(state, runtime):
@@ -403,6 +447,7 @@ class JarvisAgent:
                 request_prompt,
                 security_middleware,
                 task_cancellation_middleware,
+                ucuzabilet_flight_tool_guard,
                 research_completion_guard,
                 browser_context_middleware,
                 research_progress_middleware,
@@ -1087,6 +1132,21 @@ No transaction action or approval request is part of this report.
 
         return cards[::-1]
 
+
+    @staticmethod
+    def _is_ucuzabilet_flight_results_url(url: str) -> bool:
+        page = urlparse(url)
+        return (
+            page.hostname in {"ucuzabilet.com", "www.ucuzabilet.com"}
+            and page.path.rstrip("/") in {
+                "/ic-hat-arama-sonuc",
+                "/dis-hat-arama-sonuc",
+                "/coklu-ucus-arama-sonuc",
+            }
+            and bool(page.query)
+        )
+    
+
     def _finish_source_when_flights_are_listed(self) -> bool:
         state = self.current_comparison_state
         controller = self.research_controller
@@ -1112,6 +1172,13 @@ No transaction action or approval request is part of this report.
         if not any(
             research.source_key_for_domain(visited) in source_domains
             for visited in research.visited_sources
+        ):
+            return False
+
+
+        if (
+            source.source.strip().casefold() == "ucuzabilet"
+            and not self._is_ucuzabilet_flight_results_url(observation.page_url)
         ):
             return False
 
