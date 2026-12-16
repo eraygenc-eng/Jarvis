@@ -3,7 +3,7 @@ import json
 import time
 import re
 
-from urllib.parse import urlparse
+from urllib.parse import urlparse, parse_qs
 
 from core.research.quote_evidence import SnapshotIndex, visible_text
 
@@ -225,7 +225,7 @@ class JarvisAgent:
 
             elif (
                 self.current_comparison_state is not None
-                and self.current_comparison_state.list_flight_offers
+                and self.current_comparison_state.listing_only
             ):
                 winner_tools = {
                     "research_rankings",
@@ -278,6 +278,84 @@ class JarvisAgent:
             request = request.override(
                 tools = filtered_tools
             )
+
+            return await handler(request)
+
+
+        self._hotel_plans = {}
+
+        @wrap_tool_call
+        async def booking_tab_guard(request, handler):
+            ctx = request.runtime.context
+            plan = self._hotel_plans.get(
+                getattr(ctx, "task_id", None)
+            )
+
+            if plan is None:
+                return await handler(request)
+
+            call = request.tool_call
+            args = call["args"]
+            limit, sent = plan
+
+            def skip(reason):
+                print(f"[HotelTabs] {len(sent)}/{limit} {reason}")
+
+                return ToolMessage(
+                    content=(
+                        f"İşlem yapılmadı. {reason}. "
+                        f"Tıklama istekleri {list(sent.values())}. "
+                        "Açılanları browser_tabs(action='list') ile doğrula."
+                    ),
+                    tool_call_id=call["id"],
+                )
+
+            if (
+                call["name"] == "browser_tabs"
+                and args.get("action") == "new"
+            ):
+                return skip("Otel başlığına Ctrl+tıkla")
+
+            if call["name"] != "browser_click":
+                return await handler(request)
+
+            if len(sent) >= limit:
+                return skip("Limit doldu, başka otel açma")
+
+            oid = self.observation_store.current_observation_id
+
+            obs = (
+                self.observation_store.get(oid)
+                if oid else None
+            )
+
+            ref = (
+                str(args.get("target") or "")
+                .strip("[]")
+                .removeprefix("ref=")
+            )
+
+            link = re.search(
+                rf'- link "([^"\n]+) Yeni pencerede açılır"'
+                rf'[^\n]*\[ref={re.escape(ref)}\][^\n]*\n'
+                r'[ \t]*- /url: https://(?:www\.)?booking\.com'
+                r'(/hotel/[^?#\s]+)',
+                obs.page_text if obs else "",
+            )
+
+            if not link or "Control" not in (args.get("modifiers") or []):
+                return skip(
+                    "Güncel snapshot al ve otel başlığına Ctrl+tıkla"
+                )
+
+            name, path = link.groups()
+
+            if path in sent:
+                return skip("Bu otel zaten istendi")
+
+            sent[path] = name
+
+            print(f"[HotelTabs] {len(sent)}/{limit} {name}")
 
             return await handler(request)
 
@@ -349,6 +427,9 @@ class JarvisAgent:
             self._refresh_final_page_status()
 
             if self._finish_source_when_flights_are_listed():
+                return {"jump_to": "end"}
+
+            if self._finish_source_when_hotels_are_listed():
                 return {"jump_to": "end"}
 
             research_state = self.current_comparison_state
@@ -447,6 +528,7 @@ class JarvisAgent:
                 request_prompt,
                 security_middleware,
                 task_cancellation_middleware,
+                booking_tab_guard,
                 ucuzabilet_flight_tool_guard,
                 research_completion_guard,
                 browser_context_middleware,
@@ -550,6 +632,18 @@ class JarvisAgent:
         state = self.current_comparison_state
         if state is None:
             return "There is no active comparison research."
+
+        if state.list_hotel_offers:
+            return (
+                f"Request: {state.query}\n"
+                "Start Booking if pending. "
+                "Apply the requested destination, dates, "
+                "adults and rooms. "
+                "Show the search results and take a fresh snapshot. "
+                "Keep the results tab open. "
+                "Do not open individual hotel details, "
+                "rank offers or verify prices."
+            )
 
         if state.list_flight_offers:
             active = state.get_researching_source_state()
@@ -972,6 +1066,28 @@ class JarvisAgent:
 
         state = self.current_comparison_state
 
+        if state and state.list_hotel_offers:
+
+            source = state.get_source_state("Booking")
+
+            if (
+                source
+                and source.status == SourceStatus.COMPLETED
+                and source.hotel_listing_observation_id
+            ):
+                report = (
+                    "Booking üzerinden otel sonuçlarını "
+                    "listeledim, efendim. "
+                    "Talimatınızı bekliyorum."
+                )
+
+                await self.agent.aupdate_state(
+                    config,
+                    {"messages": [AIMessage(content=report)]}
+                )
+
+                return report
+
         if state is not None and state.list_flight_offers:
             sources = []
 
@@ -1145,6 +1261,120 @@ No transaction action or approval request is part of this report.
             }
             and bool(page.query)
         )
+
+
+    def _finish_source_when_hotels_are_listed(self) -> bool:
+
+        state = self.current_comparison_state
+
+        if state is None or not state.list_hotel_offers:
+            return False
+
+        source = state.get_researching_source_state()
+        observation_id = self.observation_store.current_observation_id
+
+        if (
+            source is None
+            or source.source != "Booking"
+            or not observation_id
+        ):
+            return False
+
+        try:
+            observation = self.observation_store.require_current(
+                observation_id
+            )
+
+            page = urlparse(observation.page_url)
+
+        except ValueError:
+            return False
+
+        # Check the Booking domain
+        if page.hostname not in {"booking.com", "www.booking.com"}:
+            return False
+
+        # Check the search results page
+        if not re.fullmatch(
+            r"/searchresults(?:\.[a-z-]+)?\.html/?",
+            page.path,
+            re.I
+        ):
+            return False
+
+        # Check requested search parameters
+        criteria = state.criteria["booking_list"]
+
+        params = parse_qs(
+            page.query,
+            keep_blank_values=True
+        )
+
+        keys = (
+            "checkin",
+            "checkout",
+            "group_adults",
+            "no_rooms"
+        )
+
+        # Check the destination and visible results
+        city = re.escape(criteria["city"].strip())
+
+        title_pattern = (
+            r'heading "(?:Arama sonuçları güncellendi\.\s*)?'
+            rf'{city}\s*:\s*[1-9][\d., ]*'
+            rf'\s+(?:tesis|propert(?:y|ies))\b'
+        )
+
+        hotel_pattern = (
+            r"""(?m)^[ \t]*- /url:[ \t]*['"]?"""
+            r"(?:(?:https?:)?//(?:www\.)?booking\.com)?"
+            r"/hotel/[^/\s]+/\S+"
+        )
+
+        checks = {
+            key: params.get(key) == [str(criteria[key])]
+            for key in keys
+        }
+
+        checks["children"] = (
+            params.get("group_children", ["0"]) == ["0"]
+        )
+
+        checks["title"] = bool(
+            re.search(
+                title_pattern,
+                observation.page_text,
+                re.I
+            )
+        )
+
+        checks["hotel_link"] = bool(
+            re.search(
+                hotel_pattern,
+                observation.page_text
+            )
+        )
+
+        print("[HotelDebug]", checks)
+
+        if not all(checks.values()):
+            return False
+
+        # Complete the source
+        completed = state.complete_source(
+            source.source,
+            SourceStatus.COMPLETED,
+            "Booking results match the request.",
+            hotel_listing_observation_id=observation_id,
+        )
+
+        print("[HotelDebug] completed =", completed)
+
+        if completed:
+            print("[HotelResults] Booking results are visible.")
+
+        return completed
     
 
     def _finish_source_when_flights_are_listed(self) -> bool:
@@ -1760,7 +1990,7 @@ No transaction action or approval request is part of this report.
                         research_prompt
                     )
 
-                    if self.current_comparison_state.list_flight_offers:
+                    if self.current_comparison_state.listing_only:
                         self.observation_store.invalidate_current()
 
                     global_step_budget = None
@@ -1845,7 +2075,7 @@ No transaction action or approval request is part of this report.
             elif (
                 context.research_active
                 and self.current_comparison_state is not None
-                and self.current_comparison_state.list_flight_offers
+                and self.current_comparison_state.listing_only
             ):
                 executor_prompt = (
                     f"{research_prompt}\n\n"
@@ -1853,6 +2083,46 @@ No transaction action or approval request is part of this report.
                 )
             else:
                 executor_prompt = research_prompt
+
+            m = re.search(
+                r"\b(\d+|bir|iki|üç|dört|beş)\s+"
+                r"(?:tane\s+)?(?:farklı\s+)?otel(?:i)?\b"
+                r".*?\bsekme\w*\s+aç\b",
+                research_prompt,
+                re.I | re.S
+            )
+
+            oid = self.observation_store.current_observation_id
+            obs = self.observation_store.get(oid) if oid else None
+
+            if m and not context.research_active and obs:
+                page = urlparse(obs.page_url)
+
+                if (
+                    page.hostname in {"booking.com", "www.booking.com"}
+                    and page.path.startswith("/searchresults")
+                ):
+                    n = m[1].casefold().replace("\u0307", "").replace("ı", "i")
+
+                    words = {
+                        "bir": 1,
+                        "iki": 2,
+                        "üç": 3,
+                        "dört": 4,
+                        "beş": 5,
+                    }
+
+                    limit = int(n) if n.isdecimal() else words[n]
+
+                    self._hotel_plans[task.task_id] = (limit, {})
+
+                    executor_prompt += (
+                        "\nÖnce browser_tabs(action='list') ile sekmeleri listele. "
+                        "Güncel snapshot al. Otel başlıklarına Ctrl+tıkla. "
+                        "Sonunda sekmeleri tekrar listele. "
+                        "Sadece yeni açılan otelleri bildir."
+                    )
+            
 
             # Run the request through the action executor
             result = await self.action_executor.execute_agent_turn(
@@ -2035,4 +2305,5 @@ No transaction action or approval request is part of this report.
             raise
 
         finally:
+            self._hotel_plans.pop(task.task_id, None)
             self.timing_callback.print_summary()

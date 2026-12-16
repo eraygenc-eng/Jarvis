@@ -1,6 +1,8 @@
 import re
 import json
 
+from datetime import date
+
 from dataclasses import dataclass
 
 from core.llm.base import BaseLLM
@@ -242,6 +244,70 @@ Request:
     return criteria
 
 
+async def extract_hotel_criteria_semantically(prompt: str, llm: BaseLLM, config: dict | None = None) -> dict:
+
+    extraction_prompt = f"""
+Extract the hotel search criteria from the user's request.
+
+Return only valid JSON with these fields:
+
+{{
+    "city": string,
+    "checkin": "YYYY-MM-DD",
+    "checkout": "YYYY-MM-DD",
+    "group_adults": integer,
+    "no_rooms": integer
+}}
+
+Rules:
+- Extract only explicitly provided information.
+- Keep the city name in the user's language.
+- Remove grammatical suffixes from city names.
+- Never invent missing information.
+- Return an empty JSON object if information is missing.
+- Return an empty JSON object for budget restrictions,
+  comparisons, price verification, additional filters,
+  children, reservations or opening separate tabs.
+- Do not include Markdown or explanations.
+
+Request:
+{prompt}
+"""
+
+    response = await llm.get_model().ainvoke(
+        extraction_prompt,
+        config=config
+    )
+
+    try:
+        criteria = json.loads(
+            extract_response_text(response.content).strip()
+        )
+
+        if not isinstance(criteria, dict):
+            return {}
+
+        if not isinstance(criteria.get("city"), str):
+            return {}
+
+        if not criteria["city"].strip():
+            return {}
+
+        checkin = date.fromisoformat(criteria["checkin"])
+        checkout = date.fromisoformat(criteria["checkout"])
+
+        if checkout <= checkin:
+            return {}
+
+        for key in ("group_adults", "no_rooms"):
+            if type(criteria[key]) is not int or criteria[key] < 1:
+                return {}
+
+        return criteria
+
+    except (ValueError, TypeError, KeyError):
+        return {}
+
 
 async def create_comparison_state(
     prompt: str,
@@ -314,6 +380,30 @@ async def create_comparison_state(
     # Purchasable or bookable comparisons should end
     # at a safe pre-commit transaction stage
     requires_staging = False
+
+    extra_request = re.search(
+        r"fiyat|bütçe|karşılaştır|kıyasla|en (ucuz|iyi|uygun)|"
+        r"sekme|rezervasyon|doğrula|çocuk|[₺€$]|"
+        r"\b(tl|try|eur|usd|compare|budget|price|tabs?)\b",
+        prompt,
+        re.I
+    )
+
+    if (
+        category == ResearchCategory.HOTEL
+        and source_selection.sources == ["Booking"]
+        and not extra_request
+    ):
+        hotel_criteria = await extract_hotel_criteria_semantically(
+            prompt,
+            llm,
+            config=config
+        )
+
+        if hotel_criteria:
+            criteria["booking_list"] = hotel_criteria
+
+            print("[HotelCriteria]", hotel_criteria)
 
     # Create the research state only after
     # the source plan is fully resolved

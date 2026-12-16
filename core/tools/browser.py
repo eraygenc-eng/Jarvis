@@ -50,7 +50,64 @@ def read_ucuzabilet_calendar(page_text: str) -> tuple[list[str], str | None]:
         )
     return months, next_ref
 
+def booking_price_rows(page_text):
+    rows = []
 
+    amount = r"(\d+(?:\.\d{3})*)(?![\d,]|\.\d)"
+
+    cards = re.finditer(
+        r'(?m)^([ \t]*)- listitem "[^\n]+, Tesis"[^\n]*\n'
+        r'((?:\1[ \t]+[^\n]*\n?)*)',
+        page_text,
+    )
+
+    for card in cards:
+        text = card[2]
+
+        # Find the hotel title and its clickable reference
+        link = re.search(
+            r'- link "([^"\n]+) Yeni pencerede açılır"'
+            r'[^\n]*?\[ref=([\w-]+)\]'
+            r'[^\n]*\n[ \t]*- /url: https://(?:www\.)?booking\.com/hotel/',
+            text,
+        )
+
+        # Extract stay information
+        stay = re.search(
+            r"\d+ gece, \d+ yetişkin[^\n]*",
+            text
+        )
+
+        # Extract the current or discounted price
+        price = re.search(
+            r"(?:\]: Fiyat|Yeni fiyat) TL " + amount,
+            text
+        )
+
+        # Extract additional taxes
+        tax = re.search(
+            r"\+TL " + amount + r" vergi ve ücretler",
+            text
+        )
+
+        if not (link and stay and price):
+            continue
+
+        if not tax and "Vergi ve ücretler dahil" not in text:
+            continue
+
+        # Calculate the actual total price
+        total = int(price[1].replace(".", ""))
+
+        if tax:
+            total += int(tax[1].replace(".", ""))
+
+        rows.append(
+            f'- link "{link[1]}" [ref={link[2]}] | '
+            f'{stay[0]} | vergi dahil toplam {total} TL'
+        )
+
+    return "\n".join(rows)
 
 class BrowserManager:
     def __init__(self, *, headless: bool = False):
@@ -1151,9 +1208,29 @@ class BrowserManager:
                 and self._should_auto_observe_after_action(tool_name)
                 and self._last_snapshot_focus
             ):
+                hotel_click = (
+                    tool_name == "browser_click"
+                    and "Control" in (arguments.get("modifiers") or [])
+                    and observation is not None
+                    and self._get_source_from_url(
+                        observation.page_url
+                    ) == "booking.com"
+                    and urlparse(
+                        observation.page_url
+                    ).path.startswith("/searchresults")
+                )
+
                 auto_observation = await self._capture_snapshot(
-                    focus=self._last_snapshot_focus,
-                    mode=self._last_snapshot_mode
+                    focus=(
+                        "otel fiyatları"
+                        if hotel_click
+                        else self._last_snapshot_focus
+                    ),
+                    mode=(
+                        "focused"
+                        if hotel_click
+                        else self._last_snapshot_mode
+                    ),
                 )
 
                 response = response.model_copy(
@@ -1404,11 +1481,26 @@ class BrowserManager:
             # When a semantic focus exists, never fall back to sending
             # the complete page snapshot to the model.
             if focus:
-                focused_snapshot = get_focused_snapshot(
-                    page_text,
-                    focus,
-                    page_url=page_url,
-                )
+                focused_snapshot = ""
+
+                if (
+                    interruption_kind is None
+                    and self._get_source_from_url(page_url) == "booking.com"
+                    and urlparse(page_url).path.startswith("/searchresults")
+                    and re.search(
+                        r"fiyat|ücret|toplam|bütçe|price|\bTL\b",
+                        focus,
+                        re.I
+                    )
+                ):
+                    focused_snapshot = booking_price_rows(page_text)
+
+                if not focused_snapshot:
+                    focused_snapshot = get_focused_snapshot(
+                        page_text,
+                        focus,
+                        page_url=page_url,
+                    )
 
                 print(
                     "[BrowserSnapshot] focused_result="
