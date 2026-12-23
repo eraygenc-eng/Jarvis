@@ -75,11 +75,11 @@ class SourceClarificationTests(
 
         with (
             patch(
-                "core.agent.classify_task",
+                "core.flight.agent.classify_task",
                 return_value=TaskType.COMPARISON,
             ),
             patch(
-                "core.agent.create_comparison_state",
+                "core.flight.agent.create_comparison_state",
                 new=AsyncMock(return_value=setup),
             ),
         ):
@@ -165,7 +165,7 @@ class SourceClarificationTests(
         )
 
         with patch(
-            "core.agent.create_comparison_state",
+            "core.flight.agent.create_comparison_state",
             new=AsyncMock(return_value=setup),
         ) as create_state_mock:
             response = await agent.run(

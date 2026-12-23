@@ -1,0 +1,6 @@
+# Keep the pinned Git blob contents stable on Windows.
+core/flight/agent.py text eol=lf
+core/flight/browser.py text eol=lf
+core/flight/policy.py text eol=lf
+core/research/comparison_state.py text eol=lf
+core/research/research_manager.py text eol=lf

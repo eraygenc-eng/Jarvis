@@ -37,7 +37,7 @@ def test_agent_airport_conversation(monkeypatch):
 
     # Skip real research planning in this test
     monkeypatch.setattr(
-        "core.agent.classify_task",
+        "core.flight.agent.classify_task",
         lambda prompt: TaskType.ACTION
     )
 

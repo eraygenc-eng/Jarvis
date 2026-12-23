@@ -86,7 +86,6 @@ class SourceResearchState:
     best_conditional_result_id: str | None = None
 
     flight_listing_observation_id: str | None = None
-    hotel_listing_observation_id: str | None = None
 
     def is_terminal(self) -> bool:
         return self.status in {
@@ -386,19 +385,6 @@ class ComparisonState:
 
     list_flight_offers: bool = False
 
-    @property
-    def list_hotel_offers(self) -> bool:
-        return (
-            self.category == "hotel"
-            and self.planned_sources == ["Booking"]
-            and not self.requires_staging
-            and bool(self.criteria.get("booking_list"))
-        )
-
-    @property
-    def listing_only(self) -> bool:
-        return self.list_flight_offers or self.list_hotel_offers
-
 
     def __post_init__(self) -> None:
         # Create a state for every planned source
@@ -484,7 +470,6 @@ class ComparisonState:
         reason: str | None = None,
         *,
         flight_listing_observation_id: str | None = None,
-        hotel_listing_observation_id: str | None = None,
     ) -> bool:
         source_state = self.get_source_state(source)
         if source_state is None:
@@ -505,24 +490,10 @@ class ComparisonState:
             and bool(flight_listing_observation_id)
         )
 
-        if status == SourceStatus.COMPLETED:
-
-            if self.list_hotel_offers:
-
-                if (
-                    source_state.status != SourceStatus.RESEARCHING
-                    or not hotel_listing_observation_id
-                ):
-                    return False
-
-                source_state.hotel_listing_observation_id = (
-                    hotel_listing_observation_id
-                )
-
-            elif not (
-                source_state.result_ids or flight_listing_confirmed
-            ):
-                return False
+        if status == SourceStatus.COMPLETED and not (
+            source_state.result_ids or flight_listing_confirmed
+        ):
+            return False
 
         source_state.status = status
         source_state.completion_reason = reason
@@ -703,7 +674,7 @@ class ComparisonState:
 
     def is_ready_to_return(self) -> bool:
 
-        if self.listing_only:
+        if self.list_flight_offers:
             return self.coverage_complete()
 
         if self.category == "flight":

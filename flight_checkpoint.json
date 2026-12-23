@@ -1,0 +1,30 @@
+{
+  "commit": "d3563742734b29af3cb82b3687ba38e9420cdcc9",
+  "files": {
+    "core/flight/agent.py": {
+      "original_path": "core/agent.py",
+      "git_blob": "faa23723a82320474039c49d5a4c6471968a1d5b",
+      "sha256": "7383e18fb9f839961ffe2a985d33234ff24b5e1c087130a4b325fac156285324"
+    },
+    "core/flight/browser.py": {
+      "original_path": "core/tools/browser.py",
+      "git_blob": "bb7d1b9a5ad94aa5ecf09753e10f45bb7a586e54",
+      "sha256": "493220c124a0075e786fee293a03ce613923d772eb8989702cffb9797aa72f56"
+    },
+    "core/flight/policy.py": {
+      "original_path": "core/security/policy.py",
+      "git_blob": "61000d533186d3079c61efe36bd4a88f1edd7f4a",
+      "sha256": "73a663db7ed3c2e6d5aa9fe0b9fab81deb9fb7d991c1c7235d7c564822a37851"
+    },
+    "core/research/comparison_state.py": {
+      "original_path": "core/research/comparison_state.py",
+      "git_blob": "62f8032975b8743541c27a2cb824413dac67f957",
+      "sha256": "576f3e891c63f78b5b3abb0293377adc84b7f253c50fd35f372ef3befda043fd"
+    },
+    "core/research/research_manager.py": {
+      "original_path": "core/research/research_manager.py",
+      "git_blob": "2f9636b263bbcb1c468a0b2ca2f87abaf5009e57",
+      "sha256": "13130cd9b65185d49ec6d011182495ed8595ed48fb88d294b57c6ab20c8efae6"
+    }
+  }
+}

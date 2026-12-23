@@ -1,0 +1,54 @@
+# Jarvis uçuş ve otel modülleri
+
+Bu kopyayı mevcut Jarvis klasörünün yanında çalıştır. Başlangıç noktası ana klasördeki **main.py**. Uçuş ve otel için tek bir komut satırı kullanılır. Her modül ilk ihtiyaçta kendi Playwright oturumunu açar.
+
+## Windows’ta ilk çalıştırma
+
+1. ZIP’i ayrı bir klasöre çıkar. PowerShell’i bu dosyayla birlikte main.py dosyasının bulunduğu klasörde aç.
+2. Çalışan Jarvis projenin .env dosyasını bu klasöre yerel olarak kopyala. Anahtarlarını paylaşma. Mevcut PostgreSQL veritabanının çalıştığından emin ol. Özellikle şehir ve havalimanı çözümlemesi onu kullanır. Bu paket veritabanı oluşturmaz ve verilerini taşımaz.
+3. Python 3.12, Node.js, npx ve önceki Jarvis kurulumunda kullandığın tarayıcı bu bilgisayarda kullanılabilir olmalı. Aşağıdaki komutlar yeni klasöre ayrı bir Python ortamı kurar.
+
+~~~powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m unittest -q tests.test_modular
+.\.venv\Scripts\python.exe main.py
+~~~
+
+Test komutu API anahtarı, veritabanı ve canlı site kullanmaz. Son satır uygulamayı açar. Uygulamanın gerçek aramaları yapılandırdığın modelin API’sini kullanır. Kapatmak için **exit** yaz.
+
+## İlk canlı kontrol
+
+Komutları teker teker gir. Site seçenekleri ve fiyatlar değişebilir. Her aşamada yalnızca arama sonuçlarını kontrol et.
+
+1. **Pegasus üzerinden İstanbul-Frankfurt arası uçak bileti bak. Gidiş 15 Ocak 2027, dönüş 25 Ocak 2027, 2 yetişkin.** Havalimanı sorularına sırayla **SAW** ve **FRA** yanıtlarını ver. Konsolda her defasında [Router] flight görünmeli. Seçilen tarih, yolcu sayısı ve uçuş kartlarını kontrol et.
+2. **Booking üzerinden Viyana için 15 Ocak 2027 giriş, 17 Ocak 2027 çıkış, 2 yetişkin ve 1 oda olacak şekilde otelleri listele ve bekle.** Konsolda [Router] accommodation görünmeli. Yeni tarayıcı oturumunda Booking sonuçları açılmalı. İlk adımdaki uçuş sekmesi açık kalmalı.
+3. **Şu anda açık olan arama sonuçlarından iki gecelik toplam fiyatı 5.000 TL ile 7.000 TL arasında olan iki farklı oteli ayrı sekmelerde aç ve talimatımı bekle.** Vergiler dâhil fiyatları ve açılan tesisleri kontrol et. Uygun tesis sayısı azsa yalnızca doğrulanabilen oteller sayılmalı.
+4. Yeni bir Pegasus uçuş araması başlat. [Router] flight görünmeli. Otel sekmeleri ve fiyat aralığı bu aramaya taşınmamalı.
+
+Kullanıcı doğrulaması istenirse işlemi ilgili tarayıcıda elle tamamla. **devam** son kullanılan modüle gider. Modüller arasında geçerken istekte **Booking**, **otel**, **Pegasus** veya **uçak bileti** gibi açık bir ifade kullan. Uçuş ve oteli ayrı komutlarda iste.
+
+## Kodun yerleşimi
+
+| Parça | Görevi |
+| --- | --- |
+| main.py, core/router.py | Komutu doğru oturuma iletir. İkinci modül açılırken ilk oturumu korur. |
+| core/flight/agent.py, browser.py, policy.py | Kullanıcının çalışan uçuş referansı olarak belirttiği d356374 sürümünün birebir kopyaları. |
+| core/research/comparison_state.py, research_manager.py | Uçuş ajanının beklediği iki ortak dosyanın aynı referans sürümü. |
+| core/accommodation/agent.py, planning.py, state.py | Otel akışı, arama ölçütleri, kaynak ve doğrulama durumu. |
+| core/accommodation/booking.py, browser.py | Booking sayfası doğrulama, vergili fiyatlar ve otel tarayıcısına özgü davranışlar. |
+| core/accommodation/tabs.py, prompts.py | İstenen sayı, bütçe, yinelenen tesisler, yeni sekme kontrolü ve modele iletilen otel talimatları. |
+| core/agent.py, core/tools/browser.py, core/security/policy.py | Eski Python içe aktarma yollarını çalışır tutar. Doğrudan JarvisAgent kullanan eski kod tek ajanı çağırır. Modül seçimi main.py üzerinden yapılır. |
+| flight_checkpoint.json, tests/test_modular.py | Kaynak dosyaların kimlikleri, değişiklik kontrolü ve modül testleri. |
+
+Uçuş referansı [d356374](https://github.com/eraygenc-eng/Jarvis/commit/d3563742734b29af3cb82b3687ba38e9420cdcc9). Otel kuralları 23 Aralık 2026’da paylaşılan agent.py, browser.py ve comparison_state.py kopyalarından ayrıldı. Otel ölçütlerinin çıkarılması için [85a038c](https://github.com/eraygenc-eng/Jarvis/commit/85a038c18e3852916b094901f79ad9d374b0bb69) sürümündeki research_manager.py kullanıldı. Bu kopyalar dışında bilgisayarda duran, paylaşılmamış değişiklikler pakete dâhil olmayabilir.
+
+İki modül aynı model sağlayıcısını, güvenlik politikasını ve tarayıcı altyapısını kullanır. Oturumlar, konuşma geçmişi, tarayıcı gözlemleri ve araştırma durumu ayrıdır. Otel tarayıcısı mevcut tarayıcı sınıfını genişletir. Çok siteli otel karşılaştırmaları genel Jarvis akışının otele ait ayrı bir örneğinde yürür. Yeni Booking kurallarını core/accommodation içinde tut. Uçuşa etki edebilecek ortak bir değişiklikten sonra testleri tekrar çalıştır.
+
+## Doğrulama ve sınırlar
+
+- Beş referans dosya özgün Git dosyalarıyla bayt düzeyinde karşılaştırıldı. .gitattributes Windows’ta bu dosyaların satır sonlarını korur.
+- 16 yeni test çevrimdışı geçti. Bunlar arasında yarım kalan Booking doğrulamasından Pegasus’a geçiş, havalimanı seçimlerinin korunması, dört uçuş sitesinin örnek sonuçları, yanlış şehir ve tarihin reddi, bütçe ve sekme sayımı var.
+- Eski projeden seçilen 191 çevrimdışı testin 178’i her iki kopyada geçti. İkisinde aynı 13 test başarısız oldu. Bunların 2’si kaynak seçimi için eksik test kurulumu, 1’i boşlukla ayrılan rota, 6’sı eksik tıklama hedefi, 3’ü eksik sayfa adresi ve 1’i eksik tarayıcı oturumuyla ilgili. İsimler docs/test-karsilastirmasi.md dosyasında.
+- Windows, canlı Pegasus, Booking, gerçek model ve PostgreSQL bağlantısı bu pakette uçtan uca denenmedi. Önceki Pegasus kaydında ilk sayfa görüntüsü boş gelmiş ve 35 model adımına ulaşılmıştı. Önceki deneysel tekrar deneme yaması bu pakete eklenmedi. Modül ayrımı bu site sorununu tek başına çözmeyi garanti etmez.
+- Mevcut Jarvis klasörüne dönmek için bu kopyada exit yazıp önceki projenin main.py dosyasını çalıştır. Eski klasöre ve GitHub’a bu paket tarafından değişiklik gönderilmez.
