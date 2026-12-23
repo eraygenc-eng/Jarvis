@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 import json
 import time
@@ -287,77 +288,202 @@ class JarvisAgent:
         @wrap_tool_call
         async def booking_tab_guard(request, handler):
             ctx = request.runtime.context
-            plan = self._hotel_plans.get(
-                getattr(ctx, "task_id", None)
-            )
+            plan = self._hotel_plans.get(getattr(ctx, "task_id", None))
 
             if plan is None:
                 return await handler(request)
 
             call = request.tool_call
             args = call["args"]
-            limit, sent = plan
+            limit = plan["limit"]
 
-            def skip(reason):
-                print(f"[HotelTabs] {len(sent)}/{limit} {reason}")
+            def note(reason, result=None):
+                names = list(plan["sent"].values())
 
-                return ToolMessage(
-                    content=(
-                        f"İşlem yapılmadı. {reason}. "
-                        f"Tıklama istekleri {list(sent.values())}. "
-                        "Açılanları browser_tabs(action='list') ile doğrula."
-                    ),
-                    tool_call_id=call["id"],
+                msg = (
+                    f"[HotelTabs] {len(names)}/{limit} {reason} "
+                    f"| Doğrulananlar = {names}"
                 )
 
-            if (
-                call["name"] == "browser_tabs"
-                and args.get("action") == "new"
-            ):
-                return skip("Otel başlığına Ctrl+tıkla")
+                print(msg)
+
+                if result is None:
+                    return ToolMessage(
+                        content=msg,
+                        tool_call_id=call["id"]
+                    )
+
+                if not isinstance(result, ToolMessage):
+                    return result
+
+                body = result.content
+
+                if isinstance(body, str):
+                    body = msg + "\n" + body
+                else:
+                    body = [{"type": "text", "text": msg}, *body]
+
+                return result.model_copy(update={"content": body})
+
+            if call["name"] == "browser_tabs" and args.get("action") == "new":
+                return note("Otel başlığına Ctrl+tıkla.")
 
             if call["name"] != "browser_click":
                 return await handler(request)
 
-            if len(sent) >= limit:
-                return skip("Limit doldu, başka otel açma")
+            async with plan["lock"]:
 
-            oid = self.observation_store.current_observation_id
+                if self._human_verification_pending():
+                    return note("İnsan doğrulaması bekleniyor. İşlemi durdur.")
 
-            obs = (
-                self.observation_store.get(oid)
-                if oid else None
-            )
+                before = await self._sync_hotel_tabs(plan)
 
-            ref = (
-                str(args.get("target") or "")
-                .strip("[]")
-                .removeprefix("ref=")
-            )
+                if before is None:
+                    return note("Sekme listesi okunamadı. Tıklama yapılmadı.")
 
-            link = re.search(
-                rf'- link "([^"\n]+) Yeni pencerede açılır"'
-                rf'[^\n]*\[ref={re.escape(ref)}\][^\n]*\n'
-                r'[ \t]*- /url: https://(?:www\.)?booking\.com'
-                r'(/hotel/[^?#\s]+)',
-                obs.page_text if obs else "",
-            )
+                if len(plan["sent"]) >= limit:
+                    return note("Hedefe ulaşıldı. Başka otel açma.")
 
-            if not link or "Control" not in (args.get("modifiers") or []):
-                return skip(
-                    "Güncel snapshot al ve otel başlığına Ctrl+tıkla"
+                oid = self.observation_store.current_observation_id
+                obs = self.observation_store.get(oid) if oid else None
+
+                page = urlparse(obs.page_url if obs else "")
+
+                if (
+                    page.hostname not in {"booking.com", "www.booking.com"}
+                    or not page.path.startswith("/searchresults")
+                ):
+                    return note("Booking sonuç sekmesinde güncel snapshot al.")
+
+                ref = (
+                    str(args.get("target") or "")
+                    .strip("[]")
+                    .removeprefix("ref=")
                 )
 
-            name, path = link.groups()
+                link = re.search(
+                    rf'- link "([^"\n]+) Yeni pencerede açılır"'
+                    rf'[^\n]*\[ref={re.escape(ref)}\][^\n]*\n'
+                    r'[ \t]*- /url: (https://(?:www\.)?booking\.com/hotel/[^\s]+)',
+                    obs.page_text,
+                )
 
-            if path in sent:
-                return skip("Bu otel zaten istendi")
+                if not link or "Control" not in (args.get("modifiers") or []):
+                    return note(
+                        "Güncel snapshot al ve otel başlığına Ctrl+tıkla."
+                    )
 
-            sent[path] = name
+                name, url = link.groups()
 
-            print(f"[HotelTabs] {len(sent)}/{limit} {name}")
+                budget = re.search(
+                    r"\btoplam\b[^\d\n]*(\d+(?:\.\d{3})*)\s*(?:TL|₺)?\s*"
+                    r"(?:ile|[-–—])\s*(\d+(?:\.\d{3})*)\s*(?:TL\b|₺)",
+                    ctx.user_message, re.I
+                )
 
-            return await handler(request)
+                if budget:
+                    from core.tools.browser import booking_price_rows
+
+                    low, high = sorted(
+                        int(v.replace(".", ""))
+                        for v in budget.groups()
+                    )
+
+                    price = re.search(
+                        rf"\[ref={re.escape(ref)}\].*vergi dahil toplam (\d+) TL\b",
+                        booking_price_rows(obs.page_text)
+                    )
+
+                    if not price:
+                        return note(
+                            "Toplam fiyat okunamadı. "
+                            "Otel fiyatlarını tekrar kontrol et."
+                        )
+
+                    if not low <= int(price[1]) <= high:
+                        return note(
+                            f"{name} bütçe dışında ({price[1]} TL). "
+                            "Başka otel seç."
+                        )
+
+                key = self.browser_manager.booking_hotel_key(url)
+
+                if not key or key in before.values():
+                    return note(
+                        "Bağlantı geçersiz veya otel zaten açık. Başka otel seç."
+                    )
+
+                attempt = plan["attempts"].setdefault(
+                    key,
+                    {
+                        "name": name,
+                        "before": set(before),
+                        "count": 0
+                    }
+                )
+
+                if attempt.get("missing_ref") == ref:
+                    return note(
+                        "Bu bağlantı bulunamadı. "
+                        "Başka bir uygun otel seç."
+                    )
+
+                if attempt["count"] >= 2:
+                    return note(
+                        "Bu otel iki kez denendi. Başka uygun otel seç."
+                    )
+
+                attempt["count"] += 1
+
+                result = await handler(request)
+
+                if self._human_verification_pending():
+                    return result
+
+
+                error = f"Ref {ref} not found in the current page snapshot"
+
+                if error in str(getattr(result, "content", "")):
+                    attempt["missing_ref"] = ref
+
+                    return note(
+                        f"{name} için {ref} bulunamadı. "
+                        "Otel fiyatlarını yenile. "
+                        "Yalnızca yeni bir ref ile dene "
+                        "veya başka uygun otel seç.",
+                        result
+                    )
+                
+
+                for delay in (0, 0.2, 0.4, 0.8):
+
+                    if delay:
+                        await asyncio.sleep(delay)
+
+                    if await self._sync_hotel_tabs(plan) is None:
+                        return note(
+                            "Sekme listesi okunamadı. "
+                            "Sonucu doğrulamadan tekrar tıklama.",
+                            result
+                        )
+
+                    if key in plan["sent"]:
+                        return note(
+                            f"Yeni sekme doğrulandı — {name}",
+                            result
+                        )
+
+                if attempt["count"] < 2:
+                    return note(
+                        f"{name} doğrulanamadı. "
+                        "Güncel snapshot alıp bir kez daha dene.",
+                        result
+                    )
+
+                return note(
+                    f"{name} doğrulanamadı. Başka uygun otel seç.",
+                    result
+                )
 
 
         @wrap_tool_call
@@ -550,6 +676,30 @@ class JarvisAgent:
         )
 
 
+    async def _sync_hotel_tabs(self, plan):
+        if self.browser_manager is None:
+            print("[HotelTabs] JarvisAgent için browser_manager eksik.")
+            return None
+
+        tabs = await self.browser_manager.booking_tabs()
+
+        if tabs is None:
+            return None
+
+        # Verify newly opened hotel tabs
+        confirmed = {}
+
+        for index, key in tabs.items():
+            attempt = plan["attempts"].get(key)
+
+            if attempt and index not in attempt["before"]:
+                confirmed[key] = attempt["name"]
+
+        plan["sent"] = confirmed
+
+        return tabs
+
+
 
     def _human_verification_pending(self) -> bool:
         if self.browser_manager is None:
@@ -637,6 +787,22 @@ class JarvisAgent:
             return (
                 f"Request: {state.query}\n"
                 "Start Booking if pending. "
+                "If a sign-in popup blocks the form, close it and recheck the field. "
+                "Keep an already selected matching destination. Otherwise, for city "
+                "searches, use browser_type once with slowly=true and submit=false. "
+                "Prefer the English city name when unambiguous. "
+                "Check the automatic snapshot and accept localized city names. "
+                "If no matching city appears, leave the field intact and call "
+                "browser_wait_for(time=1), then browser_snapshot(mode='interactive', "
+                "focus='destination suggestions'). Only if still unmatched, "
+                "replace the text once with an alternate spelling. Do not append "
+                "to existing text or keep clearing and retyping. "
+                "For a city-wide search, select the city itself from the "
+                "destination suggestions. Avoid districts, city centers, "
+                "stations and landmarks unless explicitly requested. "
+                "If the results show a district instead of the requested "
+                "city, correct the destination in the search form and "
+                "search again. Do not submit the results page as an offer. "
                 "Apply the requested destination, dates, "
                 "adults and rooms. "
                 "Show the search results and take a fresh snapshot. "
@@ -1319,6 +1485,8 @@ No transaction action or approval request is part of this report.
 
         # Check the destination and visible results
         city = re.escape(criteria["city"].strip())
+
+        city = re.sub(r"[oOøØ]", "[oø]", city)
 
         title_pattern = (
             r'heading "(?:Arama sonuçları güncellendi\.\s*)?'
@@ -2114,13 +2282,21 @@ No transaction action or approval request is part of this report.
 
                     limit = int(n) if n.isdecimal() else words[n]
 
-                    self._hotel_plans[task.task_id] = (limit, {})
+                    self._hotel_plans[task.task_id] = {
+                        "limit": limit,
+                        "sent": {},
+                        "attempts": {},
+                        "lock": asyncio.Lock(),
+                    }
 
                     executor_prompt += (
-                        "\nÖnce browser_tabs(action='list') ile sekmeleri listele. "
-                        "Güncel snapshot al. Otel başlıklarına Ctrl+tıkla. "
-                        "Sonunda sekmeleri tekrar listele. "
-                        "Sadece yeni açılan otelleri bildir."
+                        "\nGüncel snapshot al. "
+                        "Uygun otel başlıklarına sırayla Ctrl+tıkla. "
+                        "Sistem her tıklamadan sonra yeni sekmeyi doğrular. "
+                        "Başarısız tıklamada güncel snapshot alıp "
+                        "en fazla bir kez daha dene. "
+                        "Yalnızca doğrulanan yeni otelleri bildir. "
+                        "Arama sonuçlarını açık bırak ve hedefe ulaşınca dur."
                     )
             
 
@@ -2280,6 +2456,29 @@ No transaction action or approval request is part of this report.
                         and block.get("type") == "text"
                     )
                 )
+
+
+            plan = self._hotel_plans.get(task.task_id)
+
+            if plan is not None and not self._human_verification_pending():
+                tabs = await self._sync_hotel_tabs(plan)
+
+                if tabs is None:
+                    content = (
+                        "Son sekme listesini okuyamadım. "
+                        "Açılan otel sayısını doğrulayamıyorum."
+                    )
+
+                elif len(plan["sent"]) != plan["limit"]:
+                    names = ", ".join(plan["sent"].values()) or "yok"
+
+                    content = (
+                        f'{plan["limit"]} farklı otel istendi. '
+                        f'Yeni sekmede doğrulayabildiğim otel sayısı '
+                        f'{len(plan["sent"])}. '
+                        f"Doğrulanan oteller — {names}."
+                    )
+            
 
             # Make sure the result still belongs to the active task
             self.task_runtime.ensure_current(

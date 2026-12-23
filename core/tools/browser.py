@@ -1039,8 +1039,19 @@ class BrowserManager:
                 ):
                     enuygun_control = "passengers"
 
-            # Invalidate the snapshot only when the action may change the page
-            if self._browser_action_may_change_page(tool_name):
+            listing_booking_tabs = False
+
+            if tool_name == "browser_tabs" and arguments.get("action") == "list":
+                oid = self.observations.current_observation_id
+                obs = self.observations.get(oid) if oid else None
+
+                listing_booking_tabs = (
+                    obs is not None
+                    and self._get_source_from_url(obs.page_url) == "booking.com"
+                    and urlparse(obs.page_url).path.startswith("/searchresults")
+                )
+
+            if not listing_booking_tabs and self._browser_action_may_change_page(tool_name):
                 self._page_changed = True
                 self.observations.invalidate_current()
 
@@ -1048,6 +1059,37 @@ class BrowserManager:
                 response = await handler(request)
             else:
                 response = await self._activate_enuygun_control(enuygun_control)
+
+            if (
+                tool_name == "browser_click"
+                and "Control" in (arguments.get("modifiers") or [])
+                and observation is not None
+                and self._get_source_from_url(observation.page_url) == "booking.com"
+                and urlparse(observation.page_url).path.startswith("/searchresults")
+            ):
+                ref = arguments.get("target")
+
+                rows = booking_price_rows(observation.page_text).splitlines()
+
+                row = next(
+                    (r for r in rows if f"[ref={ref}]" in r),
+                    "Fiyat satırı bulunamadı"
+                )
+
+                print(
+                    f"[BookingClick] ref={ref} "
+                    f"is_error={response.isError} | {row}"
+                )
+
+                detail = "\n".join(
+                    b.text for b in response.content
+                    if b.type == "text"
+                )
+
+                if response.isError or "### Error" in detail:
+                    detail = re.sub(r"https?://\S+", "[URL]", detail)
+                    print(f"[BookingClickError] {detail[:800]}")
+            
 
             click_label = str(arguments.get("element", "")).casefold()
             if tool_name == "browser_click" and (
@@ -1255,6 +1297,75 @@ class BrowserManager:
                 )
 
             return response
+
+    @staticmethod
+    def booking_hotel_key(url):
+        page = urlparse(url)
+
+        if page.hostname not in {"booking.com", "www.booking.com"}:
+            return None
+
+        path = page.path.rstrip("/")
+
+        if not re.fullmatch(r"/hotel/[^/]+/[^/]+", path):
+            return None
+
+        # Normalize hotel URLs across different languages
+        return re.sub(
+            r"(?:\.[a-z]{2}(?:-[a-z]{2,4})?)?\.html$",
+            "",
+            path,
+            flags=re.I
+        )
+
+
+    async def booking_tabs(self):
+        if self.session is None:
+            return None
+
+        try:
+            async with self._action_lock:
+                reply = await asyncio.wait_for(
+                    self.session.call_tool(
+                        "browser_tabs",
+                        arguments={"action": "list"}
+                    ),
+                    timeout=3
+                )
+
+            if reply.isError:
+                return None
+
+            tabs = {}
+
+            for block in reply.content:
+                if block.type != "text":
+                    continue
+
+                for line in block.text.splitlines():
+                    line = line.strip()
+
+                    if not re.match(r"-\s*\d+:", line):
+                        continue
+
+                    row = re.fullmatch(
+                        r"-\s*(\d+):\s*(?:\(current\)\s*)?\[.*\]\s*\((\S+)\)",
+                        line
+                    )
+
+                    if not row:
+                        return None
+
+                    tabs[int(row[1])] = self.booking_hotel_key(row[2])
+
+            return tabs or None
+
+        except Exception as exc:
+            print(
+                f"[HotelTabs] Sekme listesi okunamadı "
+                f"({type(exc).__name__})"
+            )
+            return None
 
 
     async def capture_snapshot(self, focus: str | None = None, mode: str = "focused") -> str:
