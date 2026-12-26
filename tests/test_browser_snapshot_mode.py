@@ -2,6 +2,7 @@ import asyncio
 
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 from mcp.types import CallToolResult, TextContent
 
@@ -249,6 +250,11 @@ def test_auto_observation_keeps_last_snapshot_mode():
 
 def test_browser_type_triggers_auto_observation():
     manager = BrowserManager(headless=True)
+
+    # Typing also reads the network requests from the session
+    manager.session = SimpleNamespace(
+        call_tool=AsyncMock(return_value=CallToolResult(content=[]))
+    )
 
     manager._last_snapshot_focus = "Pegasus flight search form"
     manager._last_snapshot_mode = "interactive"

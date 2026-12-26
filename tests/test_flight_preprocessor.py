@@ -130,8 +130,9 @@ def test_real_pegasus_request():
     print("Flight status:", result["status"])
 
     
-    # Check if Frankfurt was resolved
-    assert result["arrival"]["status"] == "resolved"
+    # Frankfurt has two airports, so Jarvis must ask and never choose one
+    assert result["arrival"]["status"] == "airport_choice_required"
+    assert result["arrival"]["airport"] is None
 
     # Get arrival airport codes
     arrival_codes = {
@@ -139,8 +140,8 @@ def test_real_pegasus_request():
         for airport in result["arrival"]["airports"]
     }
 
-    # Check Frankfurt Main Airport
-    assert "FRA" in arrival_codes
+    # Both airports must be offered to the user
+    assert {"FRA", "HHN"} <= arrival_codes
 
     # Check if departure selection is required
     assert result["departure"]["status"] == "airport_choice_required"

@@ -118,7 +118,8 @@ def test_safe_cookie_action_clicks_expected_ref():
 
     handled = asyncio.run(
         manager._handle_safe_interruption(
-            page_text
+            page_text,
+            "https://example.com/",
         )
     )
 
@@ -150,7 +151,8 @@ def test_captcha_is_never_clicked():
 
     handled = asyncio.run(
         manager._handle_safe_interruption(
-            page_text
+            page_text,
+            "https://example.com/",
         )
     )
 
@@ -180,7 +182,8 @@ def test_failed_popup_click_does_not_report_success():
 
     handled = asyncio.run(
         manager._handle_safe_interruption(
-            page_text
+            page_text,
+            "https://example.com/",
         )
     )
 

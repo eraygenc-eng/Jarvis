@@ -16,6 +16,11 @@ def create_test_agent() -> JarvisAgent:
     # Minimal state required by Jarvis.run()
     agent.llm = object()
     agent.thread_id = "test-thread"
+    agent.pending_flight_request = None
+    agent.browser_manager = None
+    agent._research_paused_for_human = False
+    agent._paused_research_prompt = None
+    agent._confirmed_airports = {}
 
     agent.current_comparison_state = None
     agent.research_controller = None

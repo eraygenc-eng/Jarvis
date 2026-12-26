@@ -14,10 +14,19 @@ def test_agent_airport_conversation(monkeypatch):
     # Set the required agent state
     agent.pending_flight_request = None
     agent.thread_id = "flight-test"
+    agent.browser_manager = None
+    agent._research_paused_for_human = False
+    agent._paused_research_prompt = None
+    agent._confirmed_airports = {}
 
     # Mock unrelated services
     agent.task_runtime = MagicMock()
     agent.timing_callback = MagicMock()
+
+    # The model only words the question, so return the facts it receives
+    agent._flight_feedback = AsyncMock(
+        side_effect=lambda original_prompt, issue: issue
+    )
 
     
     # Prepare the agent research state
