@@ -32,7 +32,7 @@ async def main():
 
             return current
 
-        # Test 1 - İlk DOM okuması
+        # Test 1 - First DOM read
         await call("browser_navigate", url="about:blank")
 
         first = await read_dom_state(session)
@@ -41,10 +41,10 @@ async def main():
         if first is None:
             raise RuntimeError("İlk DOM okuması başarısız.")
 
-        # Test 2 - Değişiklik olmayan sayfa
+        # Test 2 - Page without changes
         stable = await check(first, "unchanged")
 
-        # Test 3 - Gecikmeli DOM değişikliği
+        # Test 3 - Delayed DOM change
         await call("browser_evaluate", function="""async () => {
             if (location.href !== "about:blank") {
                 throw new Error("Test sayfası açık değil");
@@ -58,7 +58,7 @@ async def main():
 
         changed = await check(stable, "dom_changed")
 
-        # Test 4 - Yeni sayfa belgesi
+        # Test 4 - New page document
         await call("browser_navigate", url="about:blank")
 
         await check(changed, "page_changed")

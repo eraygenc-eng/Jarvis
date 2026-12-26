@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 import json
 import time
@@ -31,6 +32,7 @@ from core.planning.task_cancellation_middleware import TaskCancellationMiddlewar
 from core.research.task_classifier import (
     TaskType,
     classify_task,
+    normalize_text,
 )
 
 from core.research.research_manager import (
@@ -106,6 +108,16 @@ from core.database import get_db_connection
 from core.flight.flight_preprocessor import prepare_flight_request
 
 
+from core.live.middleware import LiveMiddleware
+from core.live.sources import SourceUpdate, update_research_sources
+from core.live.task import (
+    cancellable,
+    current,
+    say,
+    set_stage,
+    stopped_by_user,
+    with_notes,
+)
 from core.security.middleware import security_middleware
 from core.tool_errors import interrupted_tool_call_middleware, tool_error_middleware
 from core.callbacks.timing import TimingCallback
@@ -169,6 +181,9 @@ class JarvisAgent:
 
         # Store the flight request while waiting for airport selection
         self.pending_flight_request: dict | None = None
+
+        # Airports the user already confirmed, for a request changed while running
+        self._confirmed_airports: dict[str, list[str]] = {}
 
         # Active deterministic research controller
         self.research_controller = None
@@ -339,6 +354,35 @@ class JarvisAgent:
 
             return await handler(request)
 
+        @wrap_tool_call
+        async def open_source_first_guard(request, handler):
+            """Do not continue on a page that an earlier search left open."""
+            name = request.tool_call["name"]
+            context = request.runtime.context
+            # Reading is harmless, but old prices must not be recorded
+            allowed = {
+                "browser_navigate", "browser_tabs", "browser_wait_for",
+                "browser_snapshot", "browser_find",
+            }
+            if (
+                context is None
+                or not context.research_active
+                or not name.startswith(("browser_", "ucuzabilet_", "research_add_result"))
+                or name in allowed
+                or not self._flight_source_not_opened()
+            ):
+                return await handler(request)
+
+            return ToolMessage(
+                content=(
+                    "ACTION SKIPPED: The open page belongs to an earlier search. "
+                    "Start the planned source with research_start_source if it is "
+                    "not active, then open its URL with browser_navigate."
+                ),
+                tool_call_id=request.tool_call["id"],
+                name=name,
+            )
+
         # Check if the model call is still needed
         @before_model(can_jump_to=["end"])
         def research_completion_guard(state, runtime):
@@ -401,6 +445,7 @@ class JarvisAgent:
                         self._finish_source_after_cycle_limit(
                             source_state
                         )
+                        say(f"{source_state.source}: adım sınırına ulaştım, bu siteyi bırakıyorum.")
 
                         # End only this agent turn.
                         # The outer research loop can continue with the next source.
@@ -465,6 +510,8 @@ class JarvisAgent:
                 interrupted_tool_call_middleware,
                 security_middleware,
                 task_cancellation_middleware,
+                open_source_first_guard,
+                LiveMiddleware(),
                 ucuzabilet_flight_tool_guard,
                 research_completion_guard,
                 browser_context_middleware,
@@ -1165,6 +1212,26 @@ No transaction action or approval request is part of this report.
         )
     
 
+    def _source_was_opened(self, source: str) -> bool:
+        domains = get_source_domain(source)
+        research = self.research_controller.state
+        return any(
+            research.source_key_for_domain(visited) in domains
+            for visited in research.visited_sources
+        )
+
+    def _flight_source_not_opened(self) -> bool:
+        state = self.current_comparison_state
+        if (
+            state is None
+            or self.research_controller is None
+            or not state.list_flight_offers
+            or state.is_ready_to_return()
+        ):
+            return False
+        active = state.get_researching_source_state()
+        return active is None or not self._source_was_opened(active.source)
+
     def _finish_source_when_flights_are_listed(self) -> bool:
         state = self.current_comparison_state
         controller = self.research_controller
@@ -1187,10 +1254,7 @@ No transaction action or approval request is part of this report.
         if research.source_key_for_domain(hostname) not in source_domains:
             return False
 
-        if not any(
-            research.source_key_for_domain(visited) in source_domains
-            for visited in research.visited_sources
-        ):
+        if not self._source_was_opened(source.source):
             return False
 
 
@@ -1212,6 +1276,7 @@ No transaction action or approval request is part of this report.
         )
         if completed:
             print(f"[FlightResults] {source.source}: {len(cards)} visible flight cards.")
+            say(f"{source.source}: {len(cards)} uçuş buldum.")
         return completed
 
     
@@ -1336,9 +1401,11 @@ No transaction action or approval request is part of this report.
 
         # Generate feedback in the user's language
         try:
-            response = await self.llm.get_model().ainvoke(messages)
+            response = await cancellable(self.llm.get_model().ainvoke(messages))
+        except TaskCancelledError:
+            raise
         except Exception:
-            response = await self.llm.get_fallback_model().ainvoke(messages)
+            response = await cancellable(self.llm.get_fallback_model().ainvoke(messages))
 
         # Return the generated text
         return extract_response_text(response.content)
@@ -1347,6 +1414,60 @@ No transaction action or approval request is part of this report.
     def _has_unfinished_research(self) -> bool:
         state = self.current_comparison_state
         return state is not None and not state.is_ready_to_return()
+
+    def planned_sources(self) -> list[str]:
+        state = self.current_comparison_state
+        return list(state.planned_sources) if state is not None else []
+
+    def update_sources(self, add: list[str], remove: list[str]) -> SourceUpdate | None:
+        """Change the websites of the running research. None means there is none."""
+        if not self._has_unfinished_research() or self.research_controller is None:
+            return None
+        return update_research_sources(
+            self.current_comparison_state, self.research_controller.state,
+            add, remove, cycles_per_source=self.max_source_model_cycles,
+        )
+
+    @staticmethod
+    def _city_key(city) -> str:
+        # "istanbul", "Istanbul" and "İstanbul" are the same city
+        return normalize_text(str(city or "")).replace("\u0307", "")
+
+    def _remember_airports(self, flight) -> None:
+        self._confirmed_airports = {
+            self._city_key(getattr(flight, f"{side}_city", "")):
+                list(getattr(flight, f"{side}_airports", None) or [])
+            for side in ("departure", "arrival")
+        }
+
+    def _reuse_confirmed_airports(self, flight_result: dict) -> None:
+        """Do not ask again for airports when only another detail changed."""
+        flight = flight_result["flight_request"]
+        sides = ("departure", "arrival")
+
+        for side in sides:
+            selection = flight_result[side]
+            if selection["status"] != "airport_choice_required":
+                continue
+            by_code = {airport["iata_code"]: airport for airport in selection["airports"]}
+            named = [
+                code for code in by_code
+                if re.search(rf"\b{re.escape(code)}\b", flight.original_prompt)
+            ]
+            city = self._city_key(getattr(flight, f"{side}_city"))
+            codes = named or self._confirmed_airports.get(city, [])
+            if codes and all(code in by_code for code in codes):
+                flight_result[side] = {
+                    **selection,
+                    "status": "resolved",
+                    "airports": [by_code[code] for code in codes],
+                }
+
+        if all(flight_result[side]["status"] == "resolved" for side in sides):
+            flight_result["status"] = "ready"
+
+    def is_waiting_for_user(self) -> bool:
+        return self._is_waiting_for_user()
 
     def _is_waiting_for_user(self) -> bool:
         return (
@@ -1492,8 +1613,17 @@ No transaction action or approval request is part of this report.
             ):
 
                 # Extract cities and find airports
-                flight_result = prepare_flight_request(prompt)
+                set_stage("work", "şehirleri ve havalimanlarını kontrol ediyorum")
+                # The database must not block the user's messages
+                flight_result = await asyncio.to_thread(prepare_flight_request, prompt)
 
+                live_task = current()
+                if (
+                    live_task is not None
+                    and live_task.restarted
+                    and flight_result["status"] == "airport_choice_required"
+                ):
+                    self._reuse_confirmed_airports(flight_result)
                 
                 # Check if flight cities are missing
                 if flight_result["status"] == "route_incomplete":
@@ -1585,6 +1715,8 @@ No transaction action or approval request is part of this report.
                         airport["iata_code"]
                         for airport in flight_result["arrival"]["airports"]
                     ]
+
+                    self._remember_airports(flight)
 
                     # Pass confirmed airports to the research agent
                     prompt = (
@@ -1737,6 +1869,8 @@ No transaction action or approval request is part of this report.
                         for airport in flight_result["arrival"]["airports"]
                     ]
 
+                    self._remember_airports(flight)
+
                     # Mark airport selection as completed
                     flight_result["status"] = "ready"
 
@@ -1820,12 +1954,18 @@ No transaction action or approval request is part of this report.
                 task_type == TaskType.COMPARISON
                 and not active_comparison
             ):
-                setup = await create_comparison_state(
+                set_stage(
+                    "research",
+                    "aramayı planlıyorum",
+                    # Airports are remembered separately
+                    request=source_planning_prompt.split("\n\nConfirmed airport choices:")[0],
+                )
+                setup = await cancellable(create_comparison_state(
                     research_prompt,
                     self.llm,
                     config=config,
                     source_prompt=source_planning_prompt,
-                )
+                ))
 
                 # Stop before research when source selection is unclear
                 if setup.source_selection.needs_clarification:
@@ -1942,6 +2082,13 @@ No transaction action or approval request is part of this report.
 
                 return clarification_message
 
+
+            if active_comparison:
+                set_stage(
+                    "research",
+                    "araştırmaya kaldığım yerden devam ediyorum",
+                    request=research_prompt.split("\n\nConfirmed airport choices:")[0],
+                )
 
             # Keep the real user message throughout this request.
             context = RequestContext(
@@ -2098,10 +2245,13 @@ No transaction action or approval request is part of this report.
                 # This model call has no bound tools, so reporting cannot resume browsing.
                 report_start = time.perf_counter()
 
-                report = await self._generate_research_report(
-                    research_prompt,
+                # Read the notes before the stage tells the user that it is too late
+                report_prompt = with_notes(research_prompt)
+                set_stage("report", "sonuçları özetliyorum")
+                report = await cancellable(self._generate_research_report(
+                    report_prompt,
                     config,
-                )
+                ))
 
                 report_duration = time.perf_counter() - report_start
 
@@ -2142,6 +2292,11 @@ No transaction action or approval request is part of this report.
 
 
         except TaskCancelledError:
+            if stopped_by_user():
+                # "devam" must not bring back what the user cancelled
+                self.task_runtime.cancel_active()
+                self._cancel_unfinished_request()
+
             # Do not publish results from an old task
             return ""
 

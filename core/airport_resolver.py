@@ -86,8 +86,8 @@ def find_city_matches(conn, candidates: list[str]) -> list[str]:
 
 
 
-# municipality -> yerleşim yeri
-# Alias -> Takma ad
+# municipality -> city or town
+# Alias -> another name
 def extract_city_aliases(municipality, keywords):
     # Store unique city alias candidates
     aliases = set()

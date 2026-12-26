@@ -1,11 +1,11 @@
-"""Jarvis için bağımsız Windows masaüstü deneyi.
+"""Standalone Windows desktop experiment for Jarvis.
 
-main.py'nin yanında, etkin sanal ortamda çalıştırın.
+Run it next to main.py in the active virtual environment.
     python desktop_live_test.py
     python desktop_live_test.py --no-click
 
-Yalnızca bu çalışmada oluşturulan boş klasör hedeflenir.
-Ekran görüntüleri kaydedilmez, dışarı gönderilmez.
+Only the empty folder created by this run is targeted.
+Screenshots are not saved or sent anywhere.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ import threading
 from time import perf_counter, sleep
 
 
-# Windows UI Automation bağlantısı
+# Windows UI Automation connection
 PS = r"""
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -197,7 +197,7 @@ try {
 
 
 class Desktop:
-    """Windows masaüstünün gerçek simge listesi üzerinde çalışır."""
+    """Works on the real icon list of the Windows desktop."""
 
     def __init__(self):
 
@@ -515,7 +515,7 @@ def benchmark(desktop, ui, capture, rounds=6):
 
         start = perf_counter()
 
-        # Ekran görüntüsü alma testi
+        # Screenshot test
         if method == "RGB":
 
             image = capture.capture_region(
@@ -531,7 +531,7 @@ def benchmark(desktop, ui, capture, rounds=6):
 
             return elapsed
 
-        # Windows UI Automation testi
+        # Windows UI Automation test
         pos, count = ui.find(method)
 
         elapsed = ms(perf_counter() - start)
@@ -547,7 +547,7 @@ def benchmark(desktop, ui, capture, rounds=6):
         return elapsed
 
 
-    # İlk yükleme ve ısınma ortalamaya dahil edilmez
+    # Exclude first load and warm-up from the average
     for key in values:
         sample(key)
 
@@ -560,7 +560,7 @@ def benchmark(desktop, ui, capture, rounds=6):
 
     print("\nTur      UIA hedef        UIA liste       Ham görüntü")
 
-    # Performans ölçümleri
+    # Performance measurements
     for i in range(rounds):
 
         keys = (
@@ -581,7 +581,7 @@ def benchmark(desktop, ui, capture, rounds=6):
             )
         )
 
-    # Ortalama ve medyan hesaplamaları
+    # Average and median
     for label, fn in [
         ("Ort", statistics.mean),
         ("Med", statistics.median)
@@ -739,20 +739,20 @@ def open_target(
 
         begin = perf_counter()
 
-        # Hedefi doğrula
+        # Verify the target
         verify(False)
 
-        # Fare hareketini ölç
+        # Measure mouse movement
         move = perf_counter()
 
         controls.move_mouse(*point)
 
         moved = perf_counter()
 
-        # Tıklamadan önce tekrar doğrula
+        # Verify again before clicking
         verify(True)
 
-        # Çift tıklamayı ölç
+        # Measure the double-click
         click = perf_counter()
 
         started.set()
@@ -928,14 +928,14 @@ def run(click_enabled):
 
             sleep(0.1)
 
-        # Performans testini başlat
+        # Start the performance test
         point = benchmark(
             desktop,
             ui,
             capture
         )
 
-        # Gerçek fare hareketi ve çift tıklama
+        # Real mouse movement and double-click
         if click_enabled:
 
             attempting = True

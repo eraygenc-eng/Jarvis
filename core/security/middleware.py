@@ -3,6 +3,7 @@ import asyncio
 from langchain.agents.middleware import wrap_tool_call
 from langchain.messages import ToolMessage
 
+from core.live.task import current
 from core.security.policy import (
     SecurityAction,
     evaluate_tool_call
@@ -11,6 +12,11 @@ from core.security.policy import (
 
 
 async def ask_user_confirmation(tool_name, arguments, reason):
+    # A live session has the only reader of the keyboard
+    task = current()
+    if task is not None and task.confirm is not None:
+        return await task.confirm(tool_name, arguments, reason)
+
     # Show the action to the user
     print("\n[SECURITY] Sensitive action detected")
     print(f"Tool: {tool_name}")

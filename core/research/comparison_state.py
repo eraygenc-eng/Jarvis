@@ -511,9 +511,13 @@ class ComparisonState:
         result: ComparisonResult,
     ) -> None:
         if result.result_id is None:
-            result.result_id = (
-                f"result_{len(self.results) + 1}"
-            )
+            # Results of a removed website leave gaps, so do not count them
+            used = [
+                int(existing.result_id.rsplit("_", 1)[1])
+                for existing in self.results
+                if (existing.result_id or "").rsplit("_", 1)[-1].isdecimal()
+            ]
+            result.result_id = f"result_{max(used, default=0) + 1}"
 
         self.results.append(result)
 

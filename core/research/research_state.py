@@ -56,7 +56,7 @@ def normalize_url(url: str) -> str:
     normalized_scheme = parsed.scheme.lower()
     normalized_domain = parsed.netloc.lower()
 
-    # Url'yi tekrar birleştir
+    # Rebuild the URL
     return urlunsplit(
         (
             normalized_scheme,

@@ -1,8 +1,8 @@
-"""Windows UI Automation (UIA) denemesi. Yalnızca okur, hiçbir şeye tıklamaz.
+"""Windows UI Automation (UIA) experiment. Reads only, never clicks.
 
-    python uia_test.py                          3 saniye sonra öndeki pencereyi tarar
-    python uia_test.py --window "Hesap"         Başlığında "Hesap" geçen pencereyi tarar
-    python uia_test.py --find "Beş"             Taramada bu adı da arar
+    python uia_test.py                          Scan the front window after 3 seconds
+    python uia_test.py --window "Hesap"         Scan the window with "Hesap" in its title
+    python uia_test.py --find "Beş"             Also look for this name
 """
 
 import argparse
@@ -13,7 +13,7 @@ import uiautomation as auto
 
 
 def get_window(title):
-    """İncelenecek pencereyi seç."""
+    """Choose the window to inspect."""
     if title:
         for window in auto.GetRootControl().GetChildren():
             if title.casefold() in window.Name.casefold():
@@ -26,14 +26,14 @@ def get_window(title):
 
 
 def list_elements(window, max_depth=12):
-    """Penceredeki adı olan ve ekranda yer kaplayan öğeleri topla."""
+    """Collect named elements that are visible in the window."""
     elements = []
 
     for control, _ in auto.WalkControl(window, maxDepth=max_depth):
         name = control.Name
         rect = control.BoundingRectangle
 
-        # Adsız veya görünmeyen öğeler tıklama hedefi olamaz
+        # Unnamed or invisible elements cannot be clicked
         if not name or rect.width() <= 0 or rect.height() <= 0:
             continue
 
@@ -50,7 +50,7 @@ def list_elements(window, max_depth=12):
 
 
 def find_by_name(elements, name):
-    """Adı birebir eşleşen bütün öğeleri döndür. Seçimi çağıran yapar."""
+    """Return all elements with this exact name. The caller chooses."""
     target = name.strip().casefold()
     return [e for e in elements if e["name"].strip().casefold() == target]
 

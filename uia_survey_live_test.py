@@ -1,8 +1,8 @@
-"""Açık pencerelerde UIA'nın ne kadarını görebildiğini ölçer.
+"""Measure how much UIA can see in open windows.
 
     python uia_survey_live_test.py
 
-Yalnızca okur. Gizlilik için pencere başlığı ve öğe adı yazdırmaz.
+Read only. Window titles and element names are not printed, for privacy.
 """
 import ctypes as ct
 import sys
@@ -17,7 +17,7 @@ from core.tools.uia_control import CLICKABLE_TYPES, scan_window
 
 
 def process_name(pid):
-    """Pencerenin hangi programa ait olduğunu Windows'a sor."""
+    """Ask Windows which program owns the window."""
     kernel = ct.WinDLL("kernel32")
     kernel.OpenProcess.restype = wt.HANDLE
     kernel.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]

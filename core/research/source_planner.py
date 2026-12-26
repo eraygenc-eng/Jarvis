@@ -502,8 +502,8 @@ def plan_source_selection(prompt: str, category: ResearchCategory | None = None,
         flight_sources = CATEGORY_SOURCES[ResearchCategory.FLIGHT]
         source_prompt = normalize_text(prompt).replace("’", "'")
 
-        # "En Uygun'dan bak" veya "En Uygun sitesinde ara" marka adıdır.
-        # "En uygun uçak biletini bul" ise genel fiyat aramasıdır.
+        # "En Uygun'dan bak" or "En Uygun sitesinde ara" means the brand.
+        # "En uygun uçak biletini bul" is a general price search.
         source_prompt = re.sub(
             r"\ben uygun(?='?(?:dan|da|a)\b|\s+(?:site\w*|uzerinden)\b)",
             "enuygun",
@@ -512,7 +512,7 @@ def plan_source_selection(prompt: str, category: ResearchCategory | None = None,
 
         selected = select_sources(source_prompt, flight_sources)
 
-        # Yalnızca desteklenmeyen bir site istendiyse aramayı başlatma.
+        # Do not start if only an unsupported site was requested.
         unsupported_sites = (
             "thy", "turk hava yollari", "turkish airlines",
             "ajet", "kayak", "skyscanner",

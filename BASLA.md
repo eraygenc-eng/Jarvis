@@ -28,12 +28,25 @@ Komutları teker teker gir. Site seçenekleri ve fiyatlar değişebilir. Her aş
 
 Kullanıcı doğrulaması istenirse işlemi ilgili tarayıcıda elle tamamla. **devam** son kullanılan modüle gider. Modüller arasında geçerken istekte **Booking**, **otel**, **Pegasus** veya **uçak bileti** gibi açık bir ifade kullan. Uçuş ve oteli ayrı komutlarda iste.
 
+## Görev sürerken
+
+Jarvis çalışırken ne yaptığını kısa cümlelerle yazar ve seni dinler.
+
+- **iptal** veya **dur** görevi ve sıradaki işleri durdurur. Başlamış bir adım geri alınmaz.
+- **bekle** duraklatır, **devam** sürdürür, **ne durumdasın** son durumu gösterir.
+- **Enuygun'a da bak** veya **Enuygun'a bakma** site listesini değiştirir.
+- **3 yetişkin olsun** gibi bir değişiklik aramayı yeni bilgiyle baştan başlatır.
+- İlgisiz yeni bir istek sıraya alınır.
+
+Teknik satırlar logs klasörüne yazılır. Ekranda görmek için: `.\.venv\Scripts\python.exe main.py --debug`
+
 ## Kodun yerleşimi
 
 | Parça | Görevi |
 | --- | --- |
 | main.py, core/router.py | Komutu doğru oturuma iletir. İkinci modül açılırken ilk oturumu korur. |
 | core/flight/agent.py, browser.py, policy.py | Kullanıcının çalışan uçuş referansı olarak belirttiği d356374 sürümünden alındı. 26 Aralık 2026’da agent.py ve policy.py dosyalarına Windows UI Automation araçları eklendi. Aynı gün üç dosyada da çökme, onay ve takılma hataları düzeltildi. Uçuş arama mantığı aynıdır. |
+| core/live/ | Canlı bilgi mesajları, iptal, duraklatma, sıra ve görev değiştirme. |
 | core/tools/uia_control.py, uia_tools.py | Windows uygulamalarındaki öğeleri ekran görüntüsü kullanmadan adıyla bulur ve basar. |
 | core/research/comparison_state.py, research_manager.py | Uçuş ajanının beklediği iki ortak dosyanın aynı referans sürümü. |
 | core/accommodation/agent.py, planning.py, state.py | Otel akışı, arama ölçütleri, kaynak ve doğrulama durumu. |

@@ -1,8 +1,8 @@
-"""Hesap Makinesi'nde 5 + 3 = işlemini UIA ile yapar ve süreyi ölçer.
+"""Calculate 5 + 3 in Calculator with UIA and measure the time.
 
     python uia_click_live_test.py
 
-Hesap Makinesi kapalıysa açılır. Ekrandaki işlem silinir.
+Opens Calculator if it is closed. Clears the current calculation.
 """
 import subprocess
 import sys
@@ -30,7 +30,7 @@ def main():
         while display() is None and time.perf_counter() < deadline:
             time.sleep(0.1)
 
-    # Önceki işlemi temizle. Düğmenin adı duruma göre değişir.
+    # Clear the last calculation. The button name can change.
     if not click_element(TITLE, "Temizle")["success"]:
         click_element(TITLE, "Girdiyi temizle")
 

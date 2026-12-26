@@ -6,6 +6,7 @@ import re
 from urllib.parse import urlsplit
 
 from core.conversation import is_cancel_request
+from core.live.task import say
 from core.research.task_classifier import is_flight_request, normalize_text
 
 
@@ -123,10 +124,19 @@ class JarvisRouter:
         self._stack.push_async_callback(browser.stop)
         self.sessions[which] = Session(browser, agent)
 
-    async def run(self, prompt: str, *, interactive: bool = True) -> str:
-        which = route(prompt, self.active)
+    def waiting_for_user(self) -> bool:
+        """True when the last answer was a question to the user."""
+        session = self.sessions.get(self.active)
+        return session is not None and session.agent.is_waiting_for_user()
+
+    async def run(
+        self, prompt: str, *, interactive: bool = True, workflow: Workflow | None = None,
+    ) -> str:
+        # A request that was changed while running stays with its own agent.
+        which = workflow or route(prompt, self.active)
         try:
             if which not in self.sessions:
+                say("Tarayıcıyı hazırlıyorum.")
                 await self._open(which)
             current = self.sessions[which]
             self.active = which

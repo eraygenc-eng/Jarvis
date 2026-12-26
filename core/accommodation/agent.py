@@ -13,6 +13,9 @@ from core.browser_context import create_browser_context_middleware
 from core.callbacks.timing import TimingCallback
 from core.context import RequestContext
 from core.conversation import CANCEL_HINT, cancel_message, is_cancel_request, is_continue_request
+from core.live.middleware import LiveMiddleware
+from core.live.sources import SourceUpdate
+from core.live.task import cancellable, set_stage, stopped_by_user
 from core.planning.action_executor import ActionExecutor
 from core.planning.task_cancellation_middleware import TaskCancellationMiddleware
 from core.planning.task_runtime import TaskCancelledError, TaskRuntime
@@ -106,6 +109,7 @@ class HotelAgent:
                 interrupted_tool_call_middleware,
                 security_middleware,
                 TaskCancellationMiddleware(self.runtime),
+                LiveMiddleware(),
                 booking_tab_guard,
                 hotel_completion_guard,
                 create_browser_context_middleware(self.observations),
@@ -143,6 +147,7 @@ class HotelAgent:
 
     async def _list(self, task, interactive):
         query = self.state.query
+        set_stage("research", "Booking aramasını yapıyorum", request=query)
         context = self._context(task, query, interactive, True)
         source = self.state.get_source_state("Booking")
         for _ in range(21):
@@ -194,6 +199,29 @@ class HotelAgent:
         self.state = self.controller = None
         return await self._general.run(prompt, interactive=interactive)
 
+    def planned_sources(self):
+        if self._use_general:
+            return self._general.planned_sources()
+        return list(self.state.planned_sources) if self.state is not None else []
+
+    def update_sources(self, add, remove):
+        """The Booking flow has one fixed website. Only the general search can change."""
+        if self._use_general:
+            return self._general.update_sources(add, remove)
+        if self.state is None or self.state.is_ready_to_return():
+            return None
+        if [source for source in add if source != "Booking"]:
+            return SourceUpdate(True, "", restart=True)
+        return SourceUpdate(
+            False, "Bu aramada yalnızca Booking var. Durdurmak için 'iptal' yaz."
+            if remove else "Booking zaten listede.",
+        )
+
+    def is_waiting_for_user(self):
+        if self._use_general:
+            return self._general.is_waiting_for_user()
+        return self._paused or bool(self.browser._waiting_for_human_verification)
+
     def _cancel(self):
         """Leave the verification page and forget the unfinished listing."""
         self.browser.abandon_human_verification()
@@ -229,7 +257,8 @@ class HotelAgent:
         count = requested_count(prompt)
         if count is not None:
             return await self._open_tabs(task, prompt, count, interactive)
-        plan = await plan_listing(prompt, self.llm, self.config)
+        set_stage("work", "otel isteğini inceliyorum")
+        plan = await cancellable(plan_listing(prompt, self.llm, self.config))
         if plan is None:
             return await self._general_search(prompt, interactive)
         self.observations.invalidate_current()
@@ -251,6 +280,9 @@ class HotelAgent:
             self.runtime.complete_task(task.task_id)
             return answer
         except TaskCancelledError:
+            if stopped_by_user():
+                self.runtime.cancel_active()
+                self._cancel()
             return ""
         except BaseException:
             self.runtime.fail_task(task.task_id)

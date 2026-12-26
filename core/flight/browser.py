@@ -62,6 +62,20 @@ def find_inner_button_ref(page_text: str, ref: str) -> str | None:
     return match.group(2) if match else None
 
 
+def find_named_selector(page_text: str, ref: str) -> str | None:
+    """Return a selector by role and exact name, if only one element has them."""
+    match = re.search(
+        rf'(?m)^[ \t]*- (button|link|gridcell|option|menuitem|tab) "([^"\\\n]+)"'
+        rf'[^\n]*\[ref={re.escape(ref)}\]',
+        page_text,
+    )
+    if match is None:
+        return None
+    role, name = match.groups()
+    same = re.findall(rf'(?m)^[ \t]*- {role} "{re.escape(name)}"(?=[ :]|$)', page_text)
+    return f'role={role}[name="{name}"s]' if len(same) == 1 else None
+
+
 class BrowserManager:
     def __init__(self, *, headless: bool = False):
         self.client = MultiServerMCPClient(
@@ -752,11 +766,12 @@ class BrowserManager:
         )
     
 
-    async def _retry_inner_button(self, request, handler, response, observation):
-        """Click the inner button when Playwright rejects its wrapper's ref.
+    async def _retry_rejected_ref(self, request, handler, response, observation):
+        """Find the same element another way when Playwright rejects its ref.
 
-        Pegasus nests two buttons in each field. After the origin is selected,
-        the outer ref stays in the snapshot but can no longer be clicked.
+        A ref can stay in the snapshot after it can no longer be clicked. This
+        happens to Google Flights days, which have a name, and to the unnamed
+        Pegasus fields, which contain a second button.
         """
         if not getattr(response, "isError", False):
             return response
@@ -775,12 +790,15 @@ class BrowserManager:
         ):
             return response
 
-        inner = find_inner_button_ref(observation.page_text, target)
-        if inner is None:
+        other = (
+            find_named_selector(observation.page_text, target)
+            or find_inner_button_ref(observation.page_text, target)
+        )
+        if other is None:
             return response
 
-        print(f"[BrowserClick] retry inner button: {target} -> {inner}")
-        request.args["target"] = inner
+        print(f"[BrowserClick] retry: {target} -> {other}")
+        request.args["target"] = other
         return await handler(request)
 
 
@@ -1050,7 +1068,7 @@ class BrowserManager:
             if enuygun_control is None:
                 response = await handler(request)
                 if tool_name == "browser_click":
-                    response = await self._retry_inner_button(
+                    response = await self._retry_rejected_ref(
                         request, handler, response, observation
                     )
             else:
@@ -1093,19 +1111,6 @@ class BrowserManager:
                     f"is_error={response.isError}"
                 )
                 print(f"[UcuzabiletType] response={response_text[:800]}")
-
-            # Pause after opening Skyscanner for manual testing
-            if (
-                tool_name == "browser_navigate"
-                and self._get_source_from_url(url) in {
-                    "skyscanner.com",
-                    "skyscanner.com.tr"
-                }
-            ):
-                await asyncio.to_thread(
-                    input,
-                    "[BrowserDebug] Test Skyscanner manually, then press Enter..."
-                )
 
             # Check network requests after typing and waiting
             if tool_name in {"browser_type", "browser_wait_for"}:

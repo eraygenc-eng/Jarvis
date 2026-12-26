@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 from mcp.types import CallToolResult, TextContent
 
-from core.flight.browser import BrowserManager, find_inner_button_ref
+from core.flight.browser import BrowserManager, find_inner_button_ref, find_named_selector
 
 
 URL = "https://web.flypgs.com/booking?language=tr"
@@ -52,11 +52,22 @@ class PegasusFormTests(unittest.TestCase):
         self.assertEqual(sent, ["f5e87", "f5e88"])
         self.assertFalse(result.isError)
 
+    def test_rejected_calendar_day_is_found_by_its_exact_name(self):
+        page = '''- gridcell [ref=e1]:
+  - button "15 Ocak 2027 Cuma" [ref=e2]:
+- button "Ara" [ref=e3]
+- button "Ara" [disabled] [ref=e4]
+- button "15 Ocak 2027 Cuma, dönüş" [ref=e5]'''
+        self.assertEqual(find_named_selector(page, "e2"), 'role=button[name="15 Ocak 2027 Cuma"s]')
+        # Unnamed elements and names used twice are not guessed.
+        for ref in ("e1", "e3", "e4", "e"):
+            self.assertIsNone(find_named_selector(page, ref))
+
     def test_other_failures_and_successes_are_not_repeated(self):
         for target, answer in (
             ("f5e87", reply("ok")),
             ("f5e87", reply("Timeout 5000ms exceeded", True)),
-            ("f5e83", reply("Ref f5e83 not found", True)),
+            ("f5e90", reply("Ref f5e90 not found", True)),
         ):
             sent, result = self.click(target, answer)
             self.assertEqual(sent, [target])
