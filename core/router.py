@@ -5,6 +5,7 @@ from enum import Enum
 import re
 from urllib.parse import urlsplit
 
+from core.conversation import is_cancel_request
 from core.research.task_classifier import is_flight_request, normalize_text
 
 
@@ -57,7 +58,7 @@ def route(prompt: str, previous: Workflow = Workflow.FLIGHT) -> Workflow:
     # Keep short clarifications in their own conversation. General commands
     # use the original Jarvis entry point and its full set of tools.
     if previous == Workflow.HOTEL and not hosts:
-        if _FOLLOW_UP.search(words) or re.fullmatch(
+        if is_cancel_request(prompt) or _FOLLOW_UP.search(words) or re.fullmatch(
             r"(?:devam(?: et)?|continue|evet|hayir|tamam|tekrar dene|fark etmez|"
             r"sen sec|geri don|bir daha dene|ayni tarihler|[1-9]\d*)[.!? ]*", words
         ):

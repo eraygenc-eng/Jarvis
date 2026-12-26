@@ -4,21 +4,23 @@
     "core/flight/agent.py": {
       "original_path": "core/agent.py",
       "git_blob": "faa23723a82320474039c49d5a4c6471968a1d5b",
-      "sha256": "41ad644960347476acdf394eed2ddf91937e0a992c1d811c4223f228c98ebe37",
+      "sha256": "88165dff77761a6522443c8ebf853007493f54164d3202b67471510cb44f78e6",
       "reference_sha256": "7383e18fb9f839961ffe2a985d33234ff24b5e1c087130a4b325fac156285324",
-      "changed": "2026-12-26: Windows UI Automation tools added. Flight logic unchanged."
+      "changed": "2026-12-26: Windows UI Automation tools added. Flight logic unchanged. 2026-12-26: Crash, confirmation and stuck-question fixes."
     },
     "core/flight/browser.py": {
       "original_path": "core/tools/browser.py",
       "git_blob": "bb7d1b9a5ad94aa5ecf09753e10f45bb7a586e54",
-      "sha256": "493220c124a0075e786fee293a03ce613923d772eb8989702cffb9797aa72f56"
+      "sha256": "db1872f8213e6a163f3bf08394289c0b0ba91a304ea4385d223f425b75d18fb4",
+      "reference_sha256": "493220c124a0075e786fee293a03ce613923d772eb8989702cffb9797aa72f56",
+      "changed": "2026-12-26: Crash, confirmation and stuck-question fixes."
     },
     "core/flight/policy.py": {
       "original_path": "core/security/policy.py",
       "git_blob": "61000d533186d3079c61efe36bd4a88f1edd7f4a",
-      "sha256": "66ee37bec6cf8518706b6a0af6aede5a8cd6ccfa061a2445d6067ae277132114",
+      "sha256": "4f5eadf990400dd20342d5331c7e8f8962c71de3177fff7807056b097295db3a",
       "reference_sha256": "73a663db7ed3c2e6d5aa9fe0b9fab81deb9fb7d991c1c7235d7c564822a37851",
-      "changed": "2026-12-26: Windows UI Automation tools added. Flight logic unchanged."
+      "changed": "2026-12-26: Windows UI Automation tools added. Flight logic unchanged. 2026-12-26: Crash, confirmation and stuck-question fixes."
     },
     "core/research/comparison_state.py": {
       "original_path": "core/research/comparison_state.py",

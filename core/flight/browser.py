@@ -52,6 +52,16 @@ def read_ucuzabilet_calendar(page_text: str) -> tuple[list[str], str | None]:
 
 
 
+def find_inner_button_ref(page_text: str, ref: str) -> str | None:
+    """Return the button directly inside an unnamed wrapper button."""
+    match = re.search(
+        rf'(?m)^([ \t]*)- button \[ref={re.escape(ref)}\][^\n]*:[ \t]*\n'
+        r'\1  - button "[^\n]*\[ref=([\w-]+)\]',
+        page_text,
+    )
+    return match.group(2) if match else None
+
+
 class BrowserManager:
     def __init__(self, *, headless: bool = False):
         self.client = MultiServerMCPClient(
@@ -173,6 +183,13 @@ class BrowserManager:
 
         # Register a completely new source
         return controller.register_source(source)
+
+
+    def abandon_human_verification(self) -> None:
+        """Leave a verification page after the user cancels the request."""
+        self._waiting_for_human_verification = False
+        self._page_changed = True
+        self.observations.invalidate_current()
 
 
     def _browser_action_may_change_page(self, tool_name: str) -> bool:
@@ -735,6 +752,48 @@ class BrowserManager:
         )
     
 
+    async def _retry_inner_button(self, request, handler, response, observation):
+        """Click the inner button when Playwright rejects its wrapper's ref.
+
+        Pegasus nests two buttons in each field. After the origin is selected,
+        the outer ref stays in the snapshot but can no longer be clicked.
+        """
+        if not getattr(response, "isError", False):
+            return response
+
+        text = "\n".join(
+            block.text for block in response.content if block.type == "text"
+        )
+        target = request.args.get("target")
+        print(f"[BrowserClick] failed target={target!r}: {text[:300]}")
+
+        # This error means nothing was clicked, so one retry is safe.
+        if (
+            observation is None
+            or not isinstance(target, str)
+            or f"Ref {target} not found" not in text
+        ):
+            return response
+
+        inner = find_inner_button_ref(observation.page_text, target)
+        if inner is None:
+            return response
+
+        print(f"[BrowserClick] retry inner button: {target} -> {inner}")
+        request.args["target"] = inner
+        return await handler(request)
+
+
+    async def _wait_for_pegasus_form(self) -> None:
+        """Do not let the first snapshot capture the empty loading page."""
+        result = await self.session.call_tool(
+            "browser_wait_for",
+            arguments={"text": "Nereden?"},
+        )
+        if getattr(result, "isError", False):
+            print("[PegasusForm] The search form did not appear in time.")
+
+
     async def _track_browser_action(self, request, handler):
         # One shared browser must not navigate and capture different pages at once.
         async with self._action_lock:
@@ -747,7 +806,8 @@ class BrowserManager:
             if tool_name == "browser_click":
                 target = arguments.get("target")
 
-                match = re.fullmatch(
+                # A missing target must reach the tool, which explains the error.
+                match = isinstance(target, str) and re.fullmatch(
                         r"ref=([A-Za-z0-9_-]+)|\[ref=([A-Za-z0-9_-]+)\]",
                         target.strip(),
                     )
@@ -989,8 +1049,19 @@ class BrowserManager:
 
             if enuygun_control is None:
                 response = await handler(request)
+                if tool_name == "browser_click":
+                    response = await self._retry_inner_button(
+                        request, handler, response, observation
+                    )
             else:
                 response = await self._activate_enuygun_control(enuygun_control)
+
+            if (
+                tool_name == "browser_navigate"
+                and url.startswith("https://web.flypgs.com/booking")
+                and not getattr(response, "isError", False)
+            ):
+                await self._wait_for_pegasus_form()
 
             click_label = str(arguments.get("element", "")).casefold()
             if tool_name == "browser_click" and (

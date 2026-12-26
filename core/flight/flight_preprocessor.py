@@ -7,6 +7,7 @@ from core.flight.route_extractor import (
     split_route_words,
     build_city_candidates,
     extract_verified_route,
+    verify_route_names,
 )
 
 from core.airport_resolver import (
@@ -68,15 +69,23 @@ def prepare_flight_request(prompt: str) -> dict:
                     },
                 }
 
-        # Use database matching if regex fails
-        if not flight.departure_city or not flight.arrival_city:
+        # Let the database decide where each city name starts and ends
+        departure_city, arrival_city = verify_route_names(
+            prompt, lambda names: find_city_matches(conn, names)
+        )
+
+        # Without suffixes or a hyphen, look for city names in the whole request
+        if not departure_city or not arrival_city:
             words = split_route_words(prompt)
             candidates = build_city_candidates(words)
             matches = find_city_matches(conn, candidates)
 
-            flight.departure_city, flight.arrival_city = (
-                extract_verified_route(prompt, matches)
-            )
+            departure_city, arrival_city = extract_verified_route(prompt, matches)
+
+        # Otherwise keep the names that were read from the text
+        if departure_city and arrival_city:
+            flight.departure_city = departure_city
+            flight.arrival_city = arrival_city
 
         # Show the route after database fallback
         print("[FlightDebug] Final route:", flight.departure_city, flight.arrival_city)

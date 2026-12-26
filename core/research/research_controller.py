@@ -99,6 +99,14 @@ class ResearchController:
         self.state.finish_reason = reason
 
 
+    def resume(self) -> None:
+        # Give research that the user continues a fresh budget
+        self.state.finished = False
+        self.state.finish_reason = None
+        self.state.no_progress_count = 0
+        self.state.step_count = 0
+
+
     def get_status(self) -> dict:
         return {
             "steps": self.state.step_count,

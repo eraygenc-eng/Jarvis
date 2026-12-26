@@ -25,6 +25,8 @@
 | test_browser_snapshot_mode.py | test_browser_type_triggers_auto_observation |
 | test_research_workflow.py | test_page_changing_action_refreshes_snapshot_automatically |
 
+26 Aralık 2026 güncellemesi: Hedefi boş tıklama hatası düzeltildi ve bu listedeki 6 test artık geçiyor. Boşlukla ayrılan rota testi de düzeldi. Kalan 6 test: test_source_clarification.py (2), test_browser_interruption.py (3) ve test_browser_type_triggers_auto_observation.
+
 ## Yeni modül testleri
 
 Bu sayıların dışında, yeni tests/test_modular.py dosyasındaki 16 testin tamamı geçti. Gerçek ajan akışı için sabit model yanıtları ve örnek tarayıcı içerikleri kullanıldı. Bu testler canlı site erişiminin kanıtı değildir.

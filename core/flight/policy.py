@@ -1,5 +1,6 @@
 import re
 import ipaddress
+import unicodedata
 
 from urllib.parse import urlparse
 from dataclasses import dataclass
@@ -49,7 +50,8 @@ TOOL_PERMISSIONS = {
     "browser_wait_for": ToolPermission.ALLOW,
 
     "open_application": ToolPermission.ALLOW,
-    "close_application": ToolPermission.ALLOW,
+    # A normal close lets the program ask about unsaved work
+    "close_application": ToolPermission.CONDITIONAL,
 
     "desktop_get_screen_size": ToolPermission.ALLOW,
     "desktop_get_mouse_position": ToolPermission.ALLOW,
@@ -209,14 +211,80 @@ SENSITIVE_ACTION_KEYWORDS = {
 }
 
 
+# Endings that a Turkish verb can take: silmek, sildim, siliniyor, silecek.
+_VERB_ENDING = (
+    r"(?:(?:[iu]?n|[iu]?l|t|tir)?(?:m[ae]\w*|[iu]?yor\w*|y?[ae]c[ae][kg]\w*|"
+    r"y?[iu]p|y?[iu]n(?:[iu]z)?|s[iu]n\w*|d[iu]\w*|t[iu]\w*|"
+    r"y?[ae]l[iu]m|y?[ae]y[iu]m|[aeiu]r))?"
+)
+
+# The model describes its actions in full sentences, so the plain keywords
+# above are not enough. Patterns are matched against normalized text.
+SENSITIVE_ACTION_PATTERNS = tuple(
+    re.compile(rf"(?<!\w)(?:{pattern})(?!\w)")
+    for pattern in (
+        # Turkish verbs
+        rf"(?!silindir)sil{_VERB_ENDING}",
+        rf"(?:gonder|yayinla|yayimla|paylas){_VERB_ENDING}",
+        r"iptal\w*",
+        r"ode(?:mek\w*|yip|yecek\w*|niyor\w*|necek\w*|yin|yiniz|yelim|yeyim)",
+        r"(?:siparis|rezervasyon|odeme|satin alma)\w*\s+(?:\w+\s+)?"
+        rf"(?:onayla|tamamla|bitir|gerceklestir|yap|ver|gec){_VERB_ENDING}",
+        rf"hesa[bp]\w*\s+(?:\w+\s+)?(?:kapat|kaldir|dondur){_VERB_ENDING}",
+
+        # English verbs
+        r"delet(?:e[sd]?|ing)",
+        r"remov(?:e[sd]?|ing)",
+        r"cancel(?:s|l?ed|l?ing)?",
+        r"send(?:s|ing)?",
+        r"publish(?:es|ed|ing)?",
+        r"purchas(?:e[sd]?|ing)",
+        r"unsubscrib(?:e[sd]?|ing)",
+        r"buying|paying",
+        r"(?:plac|confirm|complet|submit|finaliz)\w*\s+(?:\w+\s+)?"
+        r"(?:order|purchase|payment|booking|reservation)s?",
+    )
+)
+
+# Removing something in a Windows application is often permanent. On websites
+# these words mostly belong to harmless filters, so they are checked separately.
+SENSITIVE_DESKTOP_PATTERNS = tuple(
+    re.compile(rf"(?<!\w)(?:{pattern})(?!\w)")
+    for pattern in (
+        rf"(?:kaldir|sifirla|bosalt|bicimlendir|formatla){_VERB_ENDING}",
+        r"uninstall(?:s|ed|ing)?",
+        r"format(?:ting)?\s+(?:the\s+)?(?:disk|drive)",
+    )
+)
+
+# Commands that destroy data or stop the system when typed into a terminal
+DESTRUCTIVE_COMMAND = re.compile(
+    r"(?:^|[\n;&|]|\bsudo\s)\s*(?:"
+    r"(?:del|erase|rmdir|rd|rm|remove-item|ri)\s+\S|"
+    r"format\s+[a-z]:|format-volume|diskpart|shutdown\b|"
+    r"restart-computer|stop-computer|taskkill\b|stop-process\b|"
+    r"reg\s+delete\b|git\s+(?:push|reset\s+--hard|clean)\b)",
+    re.IGNORECASE,
+)
+
+
+def normalize_action_text(value: Any) -> str:
+    """Lowercase text and replace Turkish letters, so "SİL" equals "sil"."""
+    text = unicodedata.normalize("NFKD", str(value).casefold())
+    text = "".join(char for char in text if not unicodedata.combining(char))
+
+    # Printed arguments show a line break as two characters.
+    return re.sub(r"\\[nrt]", " ", text).replace("ı", "i")
+
+
 def contains_sensitive_action(
     arguments: Any,
 ) -> str | None:
     # Convert tool arguments into searchable text
-    arguments_text = str(arguments).casefold()
+    arguments_text = normalize_action_text(arguments)
 
     for keyword in SENSITIVE_ACTION_KEYWORDS:
-        normalized_keyword = keyword.casefold()
+        normalized_keyword = normalize_action_text(keyword)
 
         # Multi-word phrases can be matched directly
         if " " in normalized_keyword:
@@ -234,6 +302,33 @@ def contains_sensitive_action(
 
         if re.search(pattern, arguments_text):
             return keyword
+
+    for pattern in SENSITIVE_ACTION_PATTERNS:
+        match = pattern.search(arguments_text)
+
+        if match is not None:
+            return match.group(0)
+
+    return None
+
+
+def find_risky_desktop_input(arguments: dict) -> str | None:
+    """Check what is really typed or pressed, not only the stated purpose."""
+    text = arguments.get("text")
+
+    if isinstance(text, str):
+        match = DESTRUCTIVE_COMMAND.search(text)
+
+        if match is not None:
+            return match.group(0).strip()
+
+    keys = arguments.get("keys") or arguments.get("key") or []
+
+    if isinstance(keys, str):
+        keys = [keys]
+
+    if any(str(key).strip().casefold() in {"delete", "del"} for key in keys):
+        return "Delete key"
 
     return None
 
@@ -259,8 +354,17 @@ def check_desktop_action_safety(
             reason="Desktop action purpose is missing.",
         )
 
-    sensitive_keyword = contains_sensitive_action(
-        purpose
+    sensitive_keyword = (
+        contains_sensitive_action(purpose)
+        or next(
+            (
+                match.group(0)
+                for pattern in SENSITIVE_DESKTOP_PATTERNS
+                if (match := pattern.search(normalize_action_text(purpose)))
+            ),
+            None,
+        )
+        or find_risky_desktop_input(arguments)
     )
 
     if sensitive_keyword is not None:
@@ -522,6 +626,18 @@ def evaluate_tool_call(
         "desktop_hotkey",
     }:
         return check_desktop_action_safety(arguments)
+
+    if tool_name == "close_application":
+        if isinstance(arguments, dict) and not arguments.get("force"):
+            return SecurityDecision(
+                action=SecurityAction.ALLOW,
+                reason="The program can ask about unsaved work before it closes.",
+            )
+
+        return SecurityDecision(
+            action=SecurityAction.CONFIRM,
+            reason="Forced closing loses unsaved work.",
+        )
 
     if tool_name == "desktop_click_elements":
         return check_element_click_safety(arguments)

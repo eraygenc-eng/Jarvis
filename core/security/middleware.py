@@ -20,10 +20,10 @@ async def ask_user_confirmation(tool_name, arguments, reason):
     # Ask the user for permission
     answer = await asyncio.to_thread(
         input,
-        "Allow this action? [y/N]: "
+        "Allow this action? / Bu işleme izin veriyor musun? [y/N, e/H]: "
     )
 
-    return answer.strip().lower() in {"y", "yes"}
+    return answer.strip().lower() in {"y", "yes", "e", "evet"}
 
 
 

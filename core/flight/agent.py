@@ -107,9 +107,22 @@ from core.flight.flight_preprocessor import prepare_flight_request
 
 
 from core.security.middleware import security_middleware
+from core.tool_errors import interrupted_tool_call_middleware, tool_error_middleware
 from core.callbacks.timing import TimingCallback
 
 from core.airport_resolver import apply_airport_choice
+
+from core.conversation import (
+    CANCEL_HINT,
+    answers_source_question,
+    cancel_message,
+    is_cancel_request,
+    is_continue_request,
+    is_direct_action,
+    is_new_request,
+    is_research_follow_up,
+    names_full_route,
+)
 
 
 from core.research.report import render_report_table
@@ -448,6 +461,8 @@ class JarvisAgent:
             context_schema=RequestContext,
             middleware=[
                 request_prompt,
+                tool_error_middleware,
+                interrupted_tool_call_middleware,
                 security_middleware,
                 task_cancellation_middleware,
                 ucuzabilet_flight_tool_guard,
@@ -1329,6 +1344,58 @@ No transaction action or approval request is part of this report.
         return extract_response_text(response.content)
     
 
+    def _has_unfinished_research(self) -> bool:
+        state = self.current_comparison_state
+        return state is not None and not state.is_ready_to_return()
+
+    def _is_waiting_for_user(self) -> bool:
+        return (
+            self._research_paused_for_human
+            or getattr(self, "pending_flight_request", None) is not None
+            or self.pending_comparison_prompt is not None
+        )
+
+    def _cancel_unfinished_request(self) -> None:
+        """Forget every open question and unfinished research."""
+        if self._research_paused_for_human and self.browser_manager is not None:
+            self.browser_manager.abandon_human_verification()
+
+        self._research_paused_for_human = False
+        self._paused_research_prompt = None
+        self.pending_flight_request = None
+        self.pending_comparison_prompt = None
+        self.pending_source_count = None
+        self.current_comparison_state = None
+        self.research_controller = None
+
+    def _drop_replaced_questions(self, prompt: str) -> None:
+        """Stop waiting for an answer when the user asked for something else."""
+        flight = getattr(self, "pending_flight_request", None)
+
+        if flight is not None and is_new_request(prompt):
+            side = next(
+                (
+                    name for name in ("departure", "arrival")
+                    if flight[name]["status"] == "airport_choice_required"
+                ),
+                None,
+            )
+            answered = side is not None and not apply_airport_choice(
+                flight[side], prompt
+            ).get("error")
+
+            if not answered or names_full_route(prompt):
+                self.pending_flight_request = None
+
+        if (
+            self.pending_comparison_prompt is not None
+            and is_new_request(prompt)
+            and not answers_source_question(prompt)
+        ):
+            self.pending_comparison_prompt = None
+            self.pending_source_count = None
+
+
     def _get_config(self) -> dict:
         return {
             "configurable": {
@@ -1355,18 +1422,39 @@ No transaction action or approval request is part of this report.
 
         planning_start = time.perf_counter()
 
+        # Unfinished research that is set aside while this request runs
+        parked_research = None
+
         try:
 
             # Track whether we are resuming a paused research
             resuming_research = False
 
+            # Always offer a way out of an open question or unfinished research
+            if is_cancel_request(prompt) and (
+                self._is_waiting_for_user() or self._has_unfinished_research()
+            ):
+                self._cancel_unfinished_request()
+                self.task_runtime.complete_task(task.task_id)
+                return cancel_message(prompt)
+
+            # Desktop actions do not need the paused browser page
+            action_during_pause = (
+                self._research_paused_for_human
+                and is_direct_action(prompt)
+                and not is_flight_request(prompt)
+            )
+
             # Handle human verification before a new request
-            if self._research_paused_for_human:
+            if self._research_paused_for_human and not action_during_pause:
 
                 # Only accept a resume command while paused
-                if prompt.strip().casefold() not in {"devam", "devam et", "continue"}:
+                if not is_continue_request(prompt):
                     self.task_runtime.complete_task(task.task_id)
-                    return "Araştırma duraklatıldı. CAPTCHA'yı tamamlayıp 'devam' yazın."
+                    return (
+                        "Araştırma duraklatıldı. CAPTCHA'yı tamamlayıp 'devam' yazın. "
+                        f"{CANCEL_HINT}"
+                    )
 
                 # Read the current browser page
                 snapshot = await self.browser_manager.capture_snapshot(
@@ -1392,6 +1480,9 @@ No transaction action or approval request is part of this report.
                 self._paused_research_prompt = None
 
                 print("[ResearchResume] Human verification completed")
+
+            if not resuming_research:
+                self._drop_replaced_questions(prompt)
 
             # Do not preprocess a resumed flight request again
             if (
@@ -1585,7 +1676,8 @@ No transaction action or approval request is part of this report.
 
                         return (
                             f"Geçerli bir havalimanı seçiniz: {options}. "
-                            "'Fark etmez' de diyebilirsiniz."
+                            "'Fark etmez' de diyebilirsiniz. "
+                            f"{CANCEL_HINT}"
                         )
 
                     # Save the selected airports
@@ -1691,14 +1783,37 @@ No transaction action or approval request is part of this report.
                 # Normal task classification
                 task_type = classify_task(prompt)
 
-            # Continue unfinished comparison research
-            active_comparison = (
-                self.current_comparison_state is not None
-                and not self.current_comparison_state.is_ready_to_return()
-            )
+            # Continue unfinished comparison research only when the user means it
+            active_comparison = False
+
+            if self._has_unfinished_research():
+                if not resuming_research and is_continue_request(prompt):
+                    # Use the original request and give it a new budget
+                    resuming_research = True
+                    research_prompt = self.current_comparison_state.query
+
+                    if self.research_controller is not None:
+                        self.research_controller.resume()
+
+                active_comparison = not resolving_source_clarification and (
+                    resuming_research or is_research_follow_up(prompt)
+                )
+
+                if not active_comparison:
+                    # Another request must not use the old plan, its allowed
+                    # websites or its report. "devam" can still resume it.
+                    parked_research = (
+                        self.current_comparison_state,
+                        self.research_controller,
+                    )
+                    self.current_comparison_state = None
+                    self.research_controller = None
 
             if active_comparison:
                 task_type = TaskType.COMPARISON
+            elif task_type == TaskType.COMPARISON:
+                # New research replaces the old one
+                parked_research = None
 
             # Create a new comparison setup only for a new comparison
             if (
@@ -2038,4 +2153,7 @@ No transaction action or approval request is part of this report.
             raise
 
         finally:
+            if parked_research is not None and self.current_comparison_state is None:
+                self.current_comparison_state, self.research_controller = parked_research
+
             self.timing_callback.print_summary()

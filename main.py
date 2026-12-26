@@ -15,7 +15,10 @@ async def main():
     async with JarvisRouter(create_llm()) as jarvis:
         print("Jarvis is ready. Type 'exit' to quit.")
         while True:
-            prompt = input("You: ")
+            try:
+                prompt = input("You: ")
+            except EOFError:
+                break
             if prompt.strip().lower() == "exit":
                 print("Jarvis: Goodbye...")
                 break
@@ -28,9 +31,17 @@ async def main():
                 print(f"[Hotel] {type(exc.__cause__).__name__}: {exc}", file=sys.stderr)
                 print("Jarvis: Otel işlemi tamamlanamadı. Diğer oturumlar açık kalıyor.")
                 continue
+            except Exception as exc:
+                # One failed request must not end the whole session.
+                print(f"[Error] {type(exc).__name__}: {exc}", file=sys.stderr)
+                print("Jarvis: Bir hata oluştu, bu isteği tamamlayamadım. Yeni bir istek yazabilirsin.")
+                continue
             print(f"Jarvis: {response}")
             print(f"[Timing] Total: {time.perf_counter() - start_time:.2f} seconds")
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        print("\nJarvis: Goodbye...")

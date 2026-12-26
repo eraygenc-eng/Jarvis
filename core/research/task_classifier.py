@@ -1,6 +1,10 @@
 import re
 from enum import Enum
-from core.flight.route_extractor import HYPHEN_ROUTE_PATTERN, TURKISH_ROUTE_PATTERN
+from core.flight.route_extractor import (
+    HYPHEN_ROUTE_PATTERN,
+    find_suffix_route,
+    has_known_city_route,
+)
 
 
 class TaskType(str, Enum):
@@ -313,6 +317,7 @@ def is_flight_request(prompt: str) -> bool:
         return False
 
     return bool(
-        TURKISH_ROUTE_PATTERN.search(prompt)
+        find_suffix_route(prompt)
         or HYPHEN_ROUTE_PATTERN.search(prompt)
+        or has_known_city_route(prompt)
     )

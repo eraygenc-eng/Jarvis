@@ -12,6 +12,7 @@ from core.browser_action_policy import current_observation_is_visible, filter_br
 from core.browser_context import create_browser_context_middleware
 from core.callbacks.timing import TimingCallback
 from core.context import RequestContext
+from core.conversation import CANCEL_HINT, cancel_message, is_cancel_request, is_continue_request
 from core.planning.action_executor import ActionExecutor
 from core.planning.task_cancellation_middleware import TaskCancellationMiddleware
 from core.planning.task_runtime import TaskCancelledError, TaskRuntime
@@ -24,6 +25,7 @@ from core.research.research_state import ResearchState
 from core.research.research_tools import create_research_tools
 from core.research.source_planner import get_source_domain
 from core.security.middleware import security_middleware
+from core.tool_errors import interrupted_tool_call_middleware, tool_error_middleware
 
 from .booking import finish_if_listed
 from .planning import plan_listing
@@ -100,6 +102,8 @@ class HotelAgent:
             context_schema=RequestContext,
             middleware=[
                 request_prompt,
+                tool_error_middleware,
+                interrupted_tool_call_middleware,
                 security_middleware,
                 TaskCancellationMiddleware(self.runtime),
                 booking_tab_guard,
@@ -190,13 +194,29 @@ class HotelAgent:
         self.state = self.controller = None
         return await self._general.run(prompt, interactive=interactive)
 
+    def _cancel(self):
+        """Leave the verification page and forget the unfinished listing."""
+        self.browser.abandon_human_verification()
+        self._paused = False
+        self.state = self.controller = None
+
     async def _dispatch(self, task, prompt, interactive):
+        if is_cancel_request(prompt):
+            if self._use_general:
+                return await self._general_search(prompt, interactive)
+            if (
+                self._paused
+                or self.browser._waiting_for_human_verification
+                or (self.state is not None and not self.state.is_ready_to_return())
+            ):
+                self._cancel()
+                return cancel_message(prompt)
         if self._use_general and self._general._research_paused_for_human:
             return await self._general_search(prompt, interactive)
         self._use_general = False
         if self.browser._waiting_for_human_verification or self._paused:
-            if self._paused and prompt.strip().casefold() not in {"devam", "devam et", "continue"}:
-                return "Tarayıcıdaki doğrulamayı tamamladıktan sonra 'devam' yazın."
+            if self._paused and not is_continue_request(prompt):
+                return f"Tarayıcıdaki doğrulamayı tamamladıktan sonra 'devam' yazın. {CANCEL_HINT}"
             snapshot = await self.browser.capture_snapshot(mode="full")
             if snapshot.startswith(("OBSERVATION FAILED", "OBSERVATION NOT STORED")):
                 return "Tarayıcı sayfasını doğrulayamadım. Lütfen tekrar deneyin."
