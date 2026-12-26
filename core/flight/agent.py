@@ -108,6 +108,8 @@ from core.database import get_db_connection
 from core.flight.flight_preprocessor import prepare_flight_request
 
 
+from core.computer.middleware import ComputerMiddleware
+from core.computer.tools import COMPUTER_TOOLS
 from core.live.middleware import LiveMiddleware
 from core.live.sources import SourceUpdate, update_research_sources
 from core.live.task import (
@@ -478,6 +480,7 @@ class JarvisAgent:
             desktop_hotkey,
             desktop_list_elements,
             desktop_click_elements,
+            *COMPUTER_TOOLS,
         ]
 
         airport_tools = create_airport_tools(get_db_connection)
@@ -511,6 +514,7 @@ class JarvisAgent:
                 security_middleware,
                 task_cancellation_middleware,
                 open_source_first_guard,
+                ComputerMiddleware(),
                 LiveMiddleware(),
                 ucuzabilet_flight_tool_guard,
                 research_completion_guard,

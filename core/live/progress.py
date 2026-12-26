@@ -40,6 +40,29 @@ _TOOLS = {
     "research_verify_product": "fiyatı doğruluyorum",
     "research_rankings": "sonuçları karşılaştırıyorum",
     "research_finalize": "sonuçları karşılaştırıyorum",
+    "audio_read": "ses seviyesine bakıyorum",
+    "audio_set_volume": "sesi ayarlıyorum",
+    "audio_set_mute": "sesi ayarlıyorum",
+    "media_now_playing": "çalan parçaya bakıyorum",
+    "media_control": "oynatıcıyı kontrol ediyorum",
+    "computer_status": "bilgisayarın durumuna bakıyorum",
+    "window_list": "açık pencerelere bakıyorum",
+    "window_change": "pencereyi ayarlıyorum",
+    "window_side_by_side": "pencereleri yan yana diziyorum",
+    "screen_lock": "ekranı kilitliyorum",
+    "theme_read": "temaya bakıyorum",
+    "theme_set": "temayı değiştiriyorum",
+    "settings_open": "Windows ayarlarını açıyorum",
+    "clipboard_read": "panoyu okuyorum",
+    "clipboard_write": "panoya kopyalıyorum",
+    "file_search": "dosyalarda arıyorum",
+    "file_open": "dosyayı açıyorum",
+    "folder_create": "klasörü oluşturuyorum",
+    "file_move": "dosyayı taşıyorum",
+    "file_rename": "dosyanın adını değiştiriyorum",
+    "file_delete": "dosyayı Geri Dönüşüm Kutusu'na gönderiyorum",
+    "power_change": "bilgisayarın güç durumunu değiştiriyorum",
+    "powershell_run": "PowerShell komutunu çalıştırıyorum",
 }
 
 # Stopping during these leaves nothing behind.
@@ -48,6 +71,8 @@ _READ_ONLY = {
     "browser_network_requests", "browser_console_messages", "calculator",
     "desktop_inspect_screen", "desktop_list_elements", "desktop_get_screen_size",
     "desktop_get_mouse_position", "web_search", "web_search_tool",
+    "audio_read", "media_now_playing", "computer_status", "window_list",
+    "theme_read", "clipboard_read", "file_search",
 }
 
 

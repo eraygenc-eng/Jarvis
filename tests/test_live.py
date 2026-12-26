@@ -14,6 +14,7 @@ from langchain_core.tools import tool
 from core.flight.agent import JarvisAgent
 from core.flight.browser import BrowserManager
 from core.live import session as live_session
+from core.live.console import input_line, read_lines
 from core.live.commands import Command, parse_command, read_model_answer, split_resume
 from core.live.progress import describe, describe_result
 from core.live.session import LiveSession
@@ -440,6 +441,53 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.session.handle_line("iptal")
         await until(lambda: self.heard("İptal ettim"))
         self.assertFalse(self.heard("izin="))
+
+    async def test_input_line_shows_whose_turn_it_is(self):
+        def shown(**options):
+            return "".join(text for _, text in input_line(self.session, **options))
+
+        await self.start()
+        self.assertIn("SIRA SENDE", shown())
+        task = await self.begin()
+        await until(lambda: task.stage == "research")
+        task.activity = "fiyatları okuyorum " * 20
+        self.assertIn("JARVIS ÇALIŞIYOR (0 sn): fiyatları", shown())
+        self.assertLess(len(shown(columns=60).split("\n")[0]), 60)
+        self.assertEqual(shown(finished=True), "You: ")
+        self.session.handle_line("bekle")
+        self.assertIn("DURAKLATILDI", shown())
+        self.session.handle_line("devam")
+        self.assertIn("ÇALIŞIYOR", shown())
+
+        asking = asyncio.create_task(self.session.confirm("t", {}, "r"))
+        await until(lambda: self.session.state == "confirm")
+        self.assertIn("ONAYIN GEREKİYOR", shown())
+        self.session.handle_line("hayır")
+        self.assertFalse(await asking)
+
+        self.session.handle_line("iptal")
+        self.assertIn("DURDURULUYOR", shown())
+        await until(lambda: self.session.current is None)
+        self.assertIn("SIRA SENDE", shown())
+
+    async def test_text_is_kept_when_the_view_changes(self):
+        from prompt_toolkit import PromptSession
+        from prompt_toolkit.input import create_pipe_input
+        from prompt_toolkit.output import DummyOutput
+
+        await self.start()
+        await self.begin()
+        with create_pipe_input() as keyboard:
+            prompt = PromptSession(input=keyboard, output=DummyOutput())
+            reader = asyncio.create_task(read_lines(prompt, self.session))
+            keyboard.send_text("yeni ")
+            await until(lambda: prompt.default_buffer.text == "yeni ")
+            self.release.set()
+            await until(lambda: self.session.state == "ready")
+            keyboard.send_text("istek\r")
+            await until(lambda: self.heard("bitti: yeni istek"))
+            reader.cancel()
+            await asyncio.gather(reader, return_exceptions=True)
 
     async def test_silence_is_broken_while_working(self):
         await self.start(heartbeat=0.05)

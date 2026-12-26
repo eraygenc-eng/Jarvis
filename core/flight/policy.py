@@ -128,6 +128,32 @@ TOOL_PERMISSIONS = {
     "browser_drop": ToolPermission.CONFIRM,
 
 
+    # Tools for this computer (core/computer). Reading, sound, windows and
+    # settings are easy to undo. clipboard_read is also checked in its middleware.
+    "audio_read": ToolPermission.ALLOW,
+    "audio_set_volume": ToolPermission.ALLOW,
+    "audio_set_mute": ToolPermission.ALLOW,
+    "media_now_playing": ToolPermission.ALLOW,
+    "media_control": ToolPermission.ALLOW,
+    "computer_status": ToolPermission.ALLOW,
+    "window_list": ToolPermission.ALLOW,
+    "window_change": ToolPermission.ALLOW,
+    "window_side_by_side": ToolPermission.ALLOW,
+    "screen_lock": ToolPermission.ALLOW,
+    "theme_read": ToolPermission.ALLOW,
+    "theme_set": ToolPermission.ALLOW,
+    "settings_open": ToolPermission.ALLOW,
+    "clipboard_read": ToolPermission.ALLOW,
+    "clipboard_write": ToolPermission.ALLOW,
+    "file_search": ToolPermission.ALLOW,
+    "folder_create": ToolPermission.ALLOW,
+    "file_open": ToolPermission.CONDITIONAL,
+    "file_move": ToolPermission.CONFIRM,
+    "file_rename": ToolPermission.CONFIRM,
+    "file_delete": ToolPermission.CONFIRM,
+    "power_change": ToolPermission.CONFIRM,
+    "powershell_run": ToolPermission.CONFIRM,
+
     # Tools that are always blocked
     "browser_run_code_unsafe": ToolPermission.BLOCK,
 }
@@ -637,6 +663,21 @@ def evaluate_tool_call(
         return SecurityDecision(
             action=SecurityAction.CONFIRM,
             reason="Forced closing loses unsaved work.",
+        )
+
+    if tool_name == "file_open":
+        from core.computer.files import starts_program
+
+        path = arguments.get("path") if isinstance(arguments, dict) else None
+        if isinstance(path, str) and not starts_program(path):
+            return SecurityDecision(
+                action=SecurityAction.ALLOW,
+                reason="The file opens in its normal program.",
+            )
+
+        return SecurityDecision(
+            action=SecurityAction.CONFIRM,
+            reason="Opening this file may run a program.",
         )
 
     if tool_name == "desktop_click_elements":

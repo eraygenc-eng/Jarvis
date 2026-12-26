@@ -30,7 +30,11 @@ Kullanıcı doğrulaması istenirse işlemi ilgili tarayıcıda elle tamamla. **
 
 ## Görev sürerken
 
-Jarvis çalışırken ne yaptığını kısa cümlelerle yazar ve seni dinler.
+Jarvis çalışırken ne yaptığını kısa cümlelerle yazar ve seni dinler. Yazma satırının üstünde sıranın kimde olduğu görünür:
+
+- Yeşil **SIRA SENDE**: Jarvis'in işi bitti, senden istek veya cevap bekliyor.
+- Sarı **JARVIS ÇALIŞIYOR**: Geçen süre ve yapılan iş görünür. Yazdığın mesaj süren göreve gider.
+- Mavi **DURAKLATILDI**, kırmızı **ONAYIN GEREKİYOR**: Jarvis senden **devam** veya **evet / hayır** bekler.
 
 - **iptal** veya **dur** görevi ve sıradaki işleri durdurur. Başlamış bir adım geri alınmaz.
 - **bekle** duraklatır, **devam** sürdürür, **ne durumdasın** son durumu gösterir.
@@ -40,12 +44,25 @@ Jarvis çalışırken ne yaptığını kısa cümlelerle yazar ve seni dinler.
 
 Teknik satırlar logs klasörüne yazılır. Ekranda görmek için: `.\.venv\Scripts\python.exe main.py --debug`
 
+## Bilgisayar kontrolü
+
+Jarvis bunları ekran görüntüsü almadan, doğrudan Windows üzerinden yapar.
+
+- **Ses ve medya:** "Sesi 40 yap", "Spotify'ı %30 yap", "mikrofonu kapat", "şarkıyı geç", "ne çalıyor?"
+- **Bilgi:** "Bellek ne durumda?", "En çok ne kaynak kullanıyor?", "Diskte ne kadar yer var?"
+- **Pencere ve ayarlar:** "Chrome ile Not Defteri'ni yan yana diz", "koyu temaya geç", "ekranı kilitle", "ses ayarlarını aç", "panodaki metni oku"
+- **Dosyalar:** "Fatura dosyasını bul", "Masaüstünde Okul klasörü oluştur", "bunu Belgeler'e taşı"
+- **PowerShell:** Hazır aracı olmayan işler için kullanılır.
+
+Dosya taşıma, adlandırma, silme, bilgisayarı kapatma ve her PowerShell komutu önce onay ister. Program çalıştırabilecek bir dosyayı açmak da onay ister. Silinen dosya Geri Dönüşüm Kutusu'na gider. Dosya araçları .env, şifre ve anahtar dosyalarına dokunmaz. Pano yalnızca istekte pano veya kopyalama geçerse okunur. Wi-Fi ve parlaklık desteklenmez.
+
 ## Kodun yerleşimi
 
 | Parça | Görevi |
 | --- | --- |
 | main.py, core/router.py | Komutu doğru oturuma iletir. İkinci modül açılırken ilk oturumu korur. |
 | core/flight/agent.py, browser.py, policy.py | Kullanıcının çalışan uçuş referansı olarak belirttiği d356374 sürümünden alındı. 26 Aralık 2026’da agent.py ve policy.py dosyalarına Windows UI Automation araçları eklendi. Aynı gün üç dosyada da çökme, onay ve takılma hataları düzeltildi. Uçuş arama mantığı aynıdır. |
+| core/computer/ | Ses, medya, bilgisayar bilgisi, pencere, dosya, güç ve PowerShell araçları. Uçuş ve otel aramalarında gizlidir. |
 | core/live/ | Canlı bilgi mesajları, iptal, duraklatma, sıra ve görev değiştirme. |
 | core/tools/uia_control.py, uia_tools.py | Windows uygulamalarındaki öğeleri ekran görüntüsü kullanmadan adıyla bulur ve basar. |
 | core/research/comparison_state.py, research_manager.py | Uçuş ajanının beklediği iki ortak dosyanın aynı referans sürümü. |

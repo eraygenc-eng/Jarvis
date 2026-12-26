@@ -54,7 +54,7 @@ class LiveTask:
         self._go = asyncio.Event()
         self._go.set()
         self._said: dict[str, float] = {}
-        self.last_message_at = time.monotonic()
+        self.last_message_at = self.started_at = time.monotonic()
 
     # Messages
 

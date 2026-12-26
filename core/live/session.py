@@ -37,6 +37,20 @@ class Request:
     deferred: tuple = ()
 
 
+def show_arguments(arguments) -> str:
+    """Show exactly what will run, line by line and without hidden characters."""
+    if not isinstance(arguments, dict):
+        return str(arguments)
+    lines = []
+    for name, value in arguments.items():
+        text = "".join(
+            char if char == "\n" or char.isprintable() else f"<U+{ord(char):04X}>"
+            for char in str(value).replace("\r\n", "\n").replace("\t", "    ")
+        )
+        lines.append(f"{name}: " + text.replace("\n", "\n      "))
+    return "\n    ".join(lines)
+
+
 class LiveSession:
     def __init__(self, router, llm, emit, *, heartbeat=HEARTBEAT_SECONDS):
         self.router = router
@@ -96,6 +110,19 @@ class LiveSession:
             self.emit("Görevi durduruyorum.")
             self._stop_current()
         self._wake.set()
+
+    @property
+    def state(self) -> str:
+        """What the input line shows: ready, working, paused, stopping or confirm."""
+        if self._question is not None:
+            return "confirm"
+        if self.current is None:
+            # A queued task starts at once, unless Jarvis waits for an answer first
+            starting = self.queue and (not self.waiting_for_answer or self.queue[0].restarted)
+            return "working" if starting else "ready"
+        if self.current.stopped:
+            return "stopping"
+        return "paused" if self.current.paused else "working"
 
     async def wait_until_input_needed(self) -> None:
         """Wait until nothing runs or a confirmation is open."""
@@ -324,7 +351,7 @@ class LiveSession:
             task.asking = True
             self.emit(
                 "ONAY GEREKİYOR\n"
-                f"  İşlem: {tool}\n  Ayrıntı: {arguments}\n  Neden: {reason}\n"
+                f"  İşlem: {tool}\n  Ayrıntı: {show_arguments(arguments)}\n  Neden: {reason}\n"
                 "  İzin veriyor musun? (evet / hayır)"
             )
             try:

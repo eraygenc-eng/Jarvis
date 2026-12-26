@@ -271,6 +271,8 @@ READ_ONLY_TOOLS = {
     "desktop_get_mouse_position",
     "desktop_inspect_screen",
     "desktop_list_elements",
+    "audio_read", "media_now_playing", "computer_status", "window_list",
+    "theme_read", "clipboard_read", "file_search",
 }
 
 ACTION_LOG_HEADER = (
