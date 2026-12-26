@@ -7,6 +7,8 @@ from difflib import SequenceMatcher # Compares text similarity between applicati
 from pathlib import Path
 from langchain_core.tools import tool
 
+from core.tools.app_names import all_names, simplify
+
 
 def _normalize_name(name: str) -> str:
     """
@@ -20,6 +22,23 @@ def _normalize_name(name: str) -> str:
             name = name[: -len(extension)]
 
     return " ".join(name.split())
+
+
+def _best_score(names: list[str], candidate: str) -> float:
+    """
+    Scores a candidate against the name in both languages.
+
+    Other-language names only count when they match exactly. This way
+    a guess can never beat the application the user really meant.
+    """
+
+    cleaned = simplify(_normalize_name(candidate))
+
+    if any(simplify(name) == cleaned for name in names):
+        return 100
+
+    # Below 100, so that an exact name in either language always wins
+    return min(99, _match_score(names[0], candidate))
 
 
 def _match_score(query: str, candidate: str) -> float:
@@ -63,9 +82,9 @@ def _find_in_path(application_name: str):
     return None
 
 
-def _find_start_menu_shortcut(application_name: str):
+def _find_start_menu_shortcut(names: list[str]):
     """
-    Searches Windows Start Menu shortcuts.
+    Searches Windows Start Menu shortcuts. Returns the match and its score.
     """
 
     start_menu_location = [
@@ -98,8 +117,8 @@ def _find_start_menu_shortcut(application_name: str):
             }:
                 continue
 
-            score = _match_score(
-                application_name,
+            score = _best_score(
+                names,
                 file.stem # Gives file name without extension
             )
 
@@ -108,13 +127,14 @@ def _find_start_menu_shortcut(application_name: str):
                 best_match = file
 
     if best_match and best_score >= 60:
-            return best_match
+        return best_match, best_score
 
-    return None
+    return None, 0
 
-def _find_windows_app(application_name: str):
+
+def _find_windows_app(names: list[str]):
     """
-    Searches Windows registered Start applications.
+    Searches Windows registered Start applications. Returns the match and its score.
     """
 
     try:
@@ -138,7 +158,7 @@ def _find_windows_app(application_name: str):
         )
 
         if result.returncode != 0 or not result.stdout.strip():
-            return None
+            return None, 0
 
         apps = json.loads(result.stdout)
 
@@ -155,8 +175,8 @@ def _find_windows_app(application_name: str):
             if not name or not app_id:
                 continue
 
-            score = _match_score(
-                application_name,
+            score = _best_score(
+                names,
                 name,
             )
 
@@ -165,18 +185,21 @@ def _find_windows_app(application_name: str):
                 best_app = app
 
         if best_app and best_score >= 60:
-            return best_app
+            return best_app, best_score
 
-        return None
+        return None, 0
 
     except Exception:
-        return None
+        return None, 0
 
 
 @tool
 def open_application(application_name: str) -> str:
     """
     Opens an application installed on the user's Windows computer.
+
+    Turkish and English names are both tried in one call, so do not call this
+    again with a translated name. The result contains the name on this computer.
     """
 
     if platform.system() != "Windows":
@@ -187,6 +210,9 @@ def open_application(application_name: str) -> str:
     if not application_name:
         return "No application name was provided."
 
+    # For example "Calculator" is also searched as "Hesap Makinesi"
+    names = all_names(application_name)
+
     path = _find_in_path(application_name)
 
     if path:
@@ -196,7 +222,15 @@ def open_application(application_name: str) -> str:
         except Exception:
             pass
 
-    shortcut = _find_start_menu_shortcut(application_name)
+    shortcut, shortcut_score = _find_start_menu_shortcut(names)
+    windows_app = None
+
+    # A shortcut that only looks similar must not win over an exact application
+    if shortcut_score < 100:
+        windows_app, app_score = _find_windows_app(names)
+
+        if app_score > shortcut_score:
+            shortcut = None
 
     if shortcut:
         try:
@@ -204,9 +238,6 @@ def open_application(application_name: str) -> str:
             return f"Opened {shortcut.stem}."
         except Exception:
             pass
-
-
-    windows_app = _find_windows_app(application_name)
 
     if windows_app:
         try:

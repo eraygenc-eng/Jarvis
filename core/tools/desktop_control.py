@@ -140,6 +140,8 @@ def click_mouse(x: int, y:int, button: str = "left"):
 def double_click(x: int, y:int, interval: float = 0.15):
     """Double-click the left mouse button at the given coordinates."""
 
+    _validate_coordinates(x, y)
+
     pyautogui.doubleClick(
         x=x,
         y=y,
@@ -156,6 +158,8 @@ def double_click(x: int, y:int, interval: float = 0.15):
 
 def right_click(x:int, y: int):
     """Right-click at the given screen coordinates."""
+
+    _validate_coordinates(x, y)
 
     pyautogui.rightClick(
         x=x,

@@ -4,7 +4,9 @@
     "core/flight/agent.py": {
       "original_path": "core/agent.py",
       "git_blob": "faa23723a82320474039c49d5a4c6471968a1d5b",
-      "sha256": "7383e18fb9f839961ffe2a985d33234ff24b5e1c087130a4b325fac156285324"
+      "sha256": "41ad644960347476acdf394eed2ddf91937e0a992c1d811c4223f228c98ebe37",
+      "reference_sha256": "7383e18fb9f839961ffe2a985d33234ff24b5e1c087130a4b325fac156285324",
+      "changed": "2026-12-26: Windows UI Automation tools added. Flight logic unchanged."
     },
     "core/flight/browser.py": {
       "original_path": "core/tools/browser.py",
@@ -14,7 +16,9 @@
     "core/flight/policy.py": {
       "original_path": "core/security/policy.py",
       "git_blob": "61000d533186d3079c61efe36bd4a88f1edd7f4a",
-      "sha256": "73a663db7ed3c2e6d5aa9fe0b9fab81deb9fb7d991c1c7235d7c564822a37851"
+      "sha256": "66ee37bec6cf8518706b6a0af6aede5a8cd6ccfa061a2445d6067ae277132114",
+      "reference_sha256": "73a663db7ed3c2e6d5aa9fe0b9fab81deb9fb7d991c1c7235d7c564822a37851",
+      "changed": "2026-12-26: Windows UI Automation tools added. Flight logic unchanged."
     },
     "core/research/comparison_state.py": {
       "original_path": "core/research/comparison_state.py",

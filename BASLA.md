@@ -33,7 +33,8 @@ Kullanıcı doğrulaması istenirse işlemi ilgili tarayıcıda elle tamamla. **
 | Parça | Görevi |
 | --- | --- |
 | main.py, core/router.py | Komutu doğru oturuma iletir. İkinci modül açılırken ilk oturumu korur. |
-| core/flight/agent.py, browser.py, policy.py | Kullanıcının çalışan uçuş referansı olarak belirttiği d356374 sürümünün birebir kopyaları. |
+| core/flight/agent.py, browser.py, policy.py | Kullanıcının çalışan uçuş referansı olarak belirttiği d356374 sürümünden alındı. browser.py birebir kopyadır. agent.py ve policy.py dosyalarına 26 Aralık 2026’da yalnızca Windows UI Automation araçları eklendi. Uçuş mantığı aynıdır. |
+| core/tools/uia_control.py, uia_tools.py | Windows uygulamalarındaki öğeleri ekran görüntüsü kullanmadan adıyla bulur ve basar. |
 | core/research/comparison_state.py, research_manager.py | Uçuş ajanının beklediği iki ortak dosyanın aynı referans sürümü. |
 | core/accommodation/agent.py, planning.py, state.py | Otel akışı, arama ölçütleri, kaynak ve doğrulama durumu. |
 | core/accommodation/booking.py, browser.py | Booking sayfası doğrulama, vergili fiyatlar ve otel tarayıcısına özgü davranışlar. |

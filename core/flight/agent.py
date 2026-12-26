@@ -91,6 +91,7 @@ from core.research.comparison_state import (
 
 
 from core.tools.desktop_vision_tools import create_desktop_vision_tools
+from core.tools.uia_tools import desktop_click_elements, desktop_list_elements
 
 from core.tools.calculator import calculator
 from core.tools.open_application import open_application
@@ -417,6 +418,8 @@ class JarvisAgent:
             desktop_type_text,
             desktop_press_key,
             desktop_hotkey,
+            desktop_list_elements,
+            desktop_click_elements,
         ]
 
         airport_tools = create_airport_tools(get_db_connection)

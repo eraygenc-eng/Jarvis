@@ -74,6 +74,7 @@ TOOL_PERMISSIONS = {
 
     # Safe desktop perception tools
     "desktop_inspect_screen": ToolPermission.ALLOW,
+    "desktop_list_elements": ToolPermission.ALLOW,
     "desktop_get_screen_size": ToolPermission.ALLOW,
     "desktop_get_mouse_position": ToolPermission.ALLOW,
     "desktop_move_mouse": ToolPermission.ALLOW,
@@ -114,6 +115,9 @@ TOOL_PERMISSIONS = {
     "desktop_hotkey": ToolPermission.CONDITIONAL,
 
 
+
+    # Checks the real names of the elements, not only the stated purpose
+    "desktop_click_elements": ToolPermission.CONDITIONAL,
 
     # Tools that always need user confirmation
     
@@ -274,6 +278,58 @@ def check_desktop_action_safety(
         reason="Desktop action purpose is not sensitive.",
     )
 
+
+
+# Words on Windows buttons that need confirmation, in addition to
+# SENSITIVE_ACTION_KEYWORDS. Generic answers such as "Evet" are included,
+# because they may confirm a deletion shown in a dialog.
+SENSITIVE_ELEMENT_WORDS = {
+    "evet", "yes", "tamam", "ok", "onayla", "confirm",
+    "kaldır", "uninstall", "biçimlendir", "format", "boşalt", "empty",
+    "sıfırla", "reset", "kaydetme", "don't save", "don’t save",
+    "oturumu kapat", "sign out", "yeniden başlat", "restart",
+    "bilgisayarı kapat", "shut down",
+}
+
+
+def check_element_click_safety(
+    arguments: Any,
+) -> SecurityDecision:
+    """Check the names of the Windows elements that will be pressed."""
+
+    names = arguments.get("names") if isinstance(arguments, dict) else None
+
+    if (
+        not isinstance(names, list)
+        or not names
+        or not all(isinstance(name, str) and name.strip() for name in names)
+    ):
+        return SecurityDecision(
+            action=SecurityAction.CONFIRM,
+            reason="Element names could not be inspected safely.",
+        )
+
+    for name in names:
+        # Lowercasing "İ" leaves an extra dot, and "I" becomes "i", not "ı".
+        text = name.casefold().replace("\u0307", "")
+        plain = text.replace("ı", "i")
+        keyword = contains_sensitive_action(text) or next(
+            (
+                word for word in SENSITIVE_ELEMENT_WORDS
+                if re.search(
+                    rf"(?<!\w){re.escape(word.replace('ı', 'i'))}(?!\w)", plain
+                )
+            ),
+            None,
+        )
+
+        if keyword is not None:
+            return SecurityDecision(
+                action=SecurityAction.CONFIRM,
+                reason=f"The element '{name}' may have an irreversible effect.",
+            )
+
+    return check_desktop_action_safety(arguments)
 
 
 def check_browser_evaluate_safety(
@@ -466,6 +522,9 @@ def evaluate_tool_call(
         "desktop_hotkey",
     }:
         return check_desktop_action_safety(arguments)
+
+    if tool_name == "desktop_click_elements":
+        return check_element_click_safety(arguments)
 
 
     # Check URL safety for conditional tools
