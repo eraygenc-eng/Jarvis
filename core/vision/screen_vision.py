@@ -31,6 +31,10 @@ Use this format:
     ]
 }
 
+Return only the elements that the user goal needs, the most useful first. Usually these are 1 to 5.
+If the goal asks for a list, an overview or several items, return all of those, at most 30.
+If the goal asks for information, return the text that contains it.
+If the wanted element is not visible, return up to 5 elements that most likely lead to it.
 Only include elements that are clearly visible on the screen.
 Do not invent hidden or uncertain elements.
 Use pixel coordinates relative to the screenshot.

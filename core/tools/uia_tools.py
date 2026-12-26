@@ -16,6 +16,11 @@ FALLBACK_HINT = (
     "fall back to desktop_inspect_screen."
 )
 
+NO_NAMES_HINT = (
+    "This application does not share its element names with Windows. Do not try names "
+    "again in it. Use its own search shortcut, or desktop_inspect_screen."
+)
+
 
 def _hide_email(text: str) -> str:
     # Some windows, such as Settings, show the account address as an element.
@@ -37,6 +42,8 @@ def desktop_list_elements(window_title: str, contains: str = "") -> dict:
 
     for element in result.get("elements", []):
         element["name"] = _hide_email(element["name"])
+    if result.get("error") == "names_not_available":
+        result["hint"] = NO_NAMES_HINT
     return result
 
 
@@ -64,6 +71,10 @@ def desktop_click_elements(window_title: str, names: list[str], purpose: str) ->
                 ]
             steps.append({"name": name, **result})
             if not result["success"]:
-                return {"success": False, "steps": steps, "hint": FALLBACK_HINT}
+                no_names = result.get("error") == "names_not_available"
+                return {
+                    "success": False, "steps": steps,
+                    "hint": NO_NAMES_HINT if no_names else FALLBACK_HINT,
+                }
 
     return {"success": True, "steps": steps}

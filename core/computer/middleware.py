@@ -17,6 +17,11 @@ COMPUTER_PROMPT = """
 COMPUTER CONTROL
 
 - For sound, music, computer information, windows, theme, settings pages, clipboard and files, use the direct tools (audio_, media_, computer_status, window_, theme_, settings_open, clipboard_, file_, folder_create, screen_lock, power_change). They are much faster and more reliable than screenshots, the mouse or shortcuts.
+- To reach something in an open application, first use desktop_click_elements or desktop_list_elements. If the names are not available, use the search of the application itself, for example Ctrl+K in Discord to find a server, channel or person. Use desktop_inspect_screen last.
+- Before you type into such a search and before you press Enter, be sure that the search box is open. Otherwise the text could be sent as a message. Look once with desktop_inspect_screen if you are not sure.
+- After switching, window_list shows the new window title, which often confirms the result without a screenshot.
+- Never move the mouse over icons one by one to read their names.
+- Give desktop_inspect_screen one exact goal. It returns only what the goal needs.
 - Read clipboard_read only when the user asks for it in this request.
 - Move, rename, delete, power and PowerShell calls show their own confirmation. Call the tool directly and do not ask first in text.
 - Use powershell_run only when no other tool can do the job. Prefer commands that only read. Never use it to reach a file that a file tool refused, or to repeat something the user denied.

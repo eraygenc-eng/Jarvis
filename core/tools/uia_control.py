@@ -190,6 +190,11 @@ def _rescan_if_sparse(window, elements: list[UiElement]) -> list[UiElement]:
     return scan_window(window)
 
 
+def _shares_no_names(elements: list[UiElement]) -> bool:
+    """Some apps, such as Discord, draw everything without telling Windows."""
+    return not _clickable(elements)
+
+
 def _list(window_title: str, contains: str, limit: int) -> dict:
     window, error = _wait_for_window(window_title)
     if error:
@@ -197,6 +202,8 @@ def _list(window_title: str, contains: str, limit: int) -> dict:
 
     wanted = contains.strip().casefold()
     elements = _rescan_if_sparse(window, scan_window(window))
+    if _shares_no_names(elements):
+        return {"success": False, "error": "names_not_available"}
     found = [e for e in _clickable(elements) if wanted in e.name.casefold()]
 
     # The same name twice is one line for the model.
@@ -222,6 +229,8 @@ def _click(window_title: str, name: str, change_timeout: float) -> dict:
     if error == "element_not_found":
         before = _rescan_if_sparse(window, before)
         element, error = choose_target(before, name)
+        if error and _shares_no_names(before):
+            error = "names_not_available"
     if error:
         return {"success": False, "error": error}
 

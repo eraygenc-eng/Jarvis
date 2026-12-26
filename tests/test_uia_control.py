@@ -1,4 +1,5 @@
 import sys
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -8,6 +9,7 @@ if sys.platform != "win32":
 from core.security.policy import SecurityAction, evaluate_tool_call
 from core.tools import desktop_control, uia_control
 from core.tools.uia_control import UiElement, choose_target
+from core.tools.uia_tools import desktop_click_elements, desktop_list_elements
 
 
 def element(name, kind="ButtonControl", enabled=True, path=()):
@@ -129,6 +131,30 @@ class ToolTests(unittest.TestCase):
             [{"success": True, "new_elements": ["Ad Soyad kisi@example.com"]}], ["Hesaplar"]
         )
         self.assertNotIn("kisi@example.com", str(result))
+
+
+class NoNamesTests(unittest.TestCase):
+    def use(self, tool, elements, **arguments):
+        window = SimpleNamespace(Name="Discord")
+        with patch.object(uia_control, "find_window", return_value=(window, None)), \
+                patch.object(uia_control, "scan_window", return_value=elements), \
+                patch.object(uia_control.time, "sleep"):
+            return tool.invoke({"window_title": "Discord", **arguments})
+
+    def test_app_without_names_is_reported_at_once(self):
+        only_frame = [element("Discord", "PaneControl")]
+        for result in (
+            self.use(desktop_list_elements, only_frame),
+            self.use(desktop_click_elements, only_frame, names=["Sunucu"], purpose="test"),
+        ):
+            self.assertFalse(result["success"])
+            self.assertIn("names_not_available", str(result))
+            self.assertIn("search shortcut", result["hint"])
+
+    def test_one_missing_name_is_not_an_app_without_names(self):
+        result = self.use(
+            desktop_click_elements, [element("Kaydet")], names=["Sunucu"], purpose="test")
+        self.assertIn("element_not_found", str(result))
 
 
 class CoordinateTests(unittest.TestCase):
