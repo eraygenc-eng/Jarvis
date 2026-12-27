@@ -51,6 +51,7 @@ Jarvis bunları ekran görüntüsü almadan, doğrudan Windows üzerinden yapar.
 - **Ses ve medya:** "Sesi 40 yap", "Spotify'ı %30 yap", "mikrofonu kapat", "şarkıyı geç", "ne çalıyor?"
 - **Bilgi:** "Bellek ne durumda?", "En çok ne kaynak kullanıyor?", "Diskte ne kadar yer var?"
 - **Pencere ve ayarlar:** "Chrome ile Not Defteri'ni yan yana diz", "koyu temaya geç", "ekranı kilitle", "ses ayarlarını aç", "panodaki metni oku"
+- **Çizim:** "Paint'i aç ve siyah kalemle basit bir ev çiz", "çizimi sil". Çizerken fareye dokunma. Durdurmak için fareyi sol üst köşeye götür.
 - **Dosyalar:** "Fatura dosyasını bul", "Masaüstünde Okul klasörü oluştur", "bunu Belgeler'e taşı"
 - **PowerShell:** Hazır aracı olmayan işler için kullanılır.
 

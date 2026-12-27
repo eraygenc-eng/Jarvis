@@ -139,6 +139,9 @@ TOOL_PERMISSIONS = {
     "window_list": ToolPermission.ALLOW,
     "window_change": ToolPermission.ALLOW,
     "window_side_by_side": ToolPermission.ALLOW,
+    # Works only in drawing programs, see core/computer/draw.py
+    "window_draw": ToolPermission.ALLOW,
+    "window_clear_drawing": ToolPermission.ALLOW,
     "screen_lock": ToolPermission.ALLOW,
     "theme_read": ToolPermission.ALLOW,
     "theme_set": ToolPermission.ALLOW,

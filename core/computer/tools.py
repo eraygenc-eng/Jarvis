@@ -3,7 +3,7 @@ from typing import Literal
 
 from langchain_core.tools import tool
 from pydantic import Field
-from typing_extensions import Annotated
+from typing_extensions import Annotated, TypedDict
 
 
 Percent = Annotated[int, Field(ge=0, le=100)]
@@ -155,6 +155,73 @@ def clipboard_write(text: str) -> dict:
     return write_clipboard(text)
 
 
+class Part(TypedDict):
+    """One part of the picture and the box around it, from 0 to 100."""
+    name: str
+    joined_to: str
+    left: float
+    top: float
+    right: float
+    bottom: float
+
+
+@tool
+def window_draw(
+    window: str,
+    view: Literal["from the side", "from the front", "from above"],
+    parts: list[Part],
+    svg: str,
+    place: Literal[
+        "as given", "left half", "right half", "left third", "middle third", "right third",
+        "top left corner", "top right corner",
+    ] = "as given",
+    area: list[int] | None = None,
+) -> dict:
+    """
+    Draw one object with the mouse in an open drawing program, such as Paint. Select the
+    pencil and the color first. The square canvas goes from 0 to 100 in both directions.
+
+    Plan before you draw. Choose the view: animals and vehicles are drawn from the side, an
+    animal stands on four legs with a horizontal body and its head at one end. Then list the
+    parts with their boxes, every leg, ear and the tail on its own. Joined parts overlap a
+    little. Head, body and legs need believable sizes. Ears, eyes, nose or trunk belong inside
+    or at the edge of the head box, legs under the body, wheels on the road. Then write svg so
+    that every shape fills the box of its part.
+
+    svg is normal SVG markup with named attributes, for example
+    <ellipse cx="50" cy="55" rx="20" ry="12"/><path d="M30 60 C25 65 25 75 20 78"/>
+    It holds only path, ellipse, circle, rect, line, polyline and polygon, without the svg tag,
+    fill, style, transform or groups. Order the elements from back to front. A closed shape
+    (a path that ends with Z, ellipse, circle, rect, polygon) hides everything before it, like
+    a paper cutout. An open path hides nothing. So let parts overlap where they join: first the
+    far legs and the tail, then the body, near legs, head, ears and at last the face.
+
+    Draw a recognizable picture as in a coloring book: smooth curves for living things, the
+    typical features large and clear, few small details, and nothing the user did not ask for.
+
+    Draw one object per call, for example first the dog and then the tree. With several objects
+    give each its own place: the tool then fits the object into it, so nothing overlaps. Two
+    neighbours take "left half" and "right half", a sun takes a corner. Use "as given" for a
+    single object, or to add something at an exact position to an object drawn "as given".
+    Leave area empty for Paint.
+    """
+    from core.computer.draw import draw
+
+    # view and parts are not needed here. Filling them in makes the model plan the picture.
+    return draw(window, svg, area, place)
+
+
+@tool
+def window_clear_drawing(window: str) -> dict:
+    """
+    Remove the whole drawing in an open drawing program and check that the canvas is empty.
+    Use it before a new drawing that must replace the old one. Ctrl+Z brings the drawing back.
+    """
+    from core.computer.draw import clear
+
+    return clear(window)
+
+
 # Files
 
 @tool
@@ -232,7 +299,7 @@ def powershell_run(command: str) -> dict:
 COMPUTER_TOOLS = [
     audio_read, audio_set_volume, audio_set_mute, media_now_playing, media_control,
     computer_status,
-    window_list, window_change, window_side_by_side, screen_lock, theme_read, theme_set,
+    window_list, window_change, window_side_by_side, window_draw, window_clear_drawing, screen_lock, theme_read, theme_set,
     settings_open, clipboard_read, clipboard_write,
     file_search, file_open, folder_create, file_move, file_rename, file_delete,
     power_change, powershell_run,

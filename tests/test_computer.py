@@ -13,9 +13,10 @@ if sys.platform != "win32":
 
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage, SystemMessage
+from PIL import Image, ImageDraw
 
 from core.agent import JarvisAgent
-from core.computer import audio, files, media, power, shell, status, windows
+from core.computer import audio, draw, files, media, power, shell, status, svg, windows
 from core.computer.middleware import COMPUTER_PROMPT, ComputerMiddleware
 from core.computer.tools import COMPUTER_TOOLS, audio_set_volume, computer_status, settings_open
 from core.context import RequestContext
@@ -254,6 +255,138 @@ class ControlTests(unittest.TestCase):
         self.assertIn("Bozuk <b>", result["errors"])
         self.assertNotIn("CLIXML", result["errors"])
         self.assertIn("Stopped", shell.run_powershell("Start-Sleep 20", timeout=1)["error"])
+
+
+class DrawTests(unittest.TestCase):
+    AREA = (100, 100, 700, 500)
+
+    def draw(self, program="mspaint", front=lambda: 7, cursor=(50, 50), ink=True, svg=None, area=None):
+        """Draw on a picture instead of the real screen."""
+        self.events, screen = [], Image.new("RGB", (800, 600), "white")
+        position, down = [cursor], [False]
+
+        def move(x, y):
+            if down[0] and ink:
+                ImageDraw.Draw(screen).line([position[0], (x, y)], fill="black", width=2)
+            position[0] = (x, y)
+
+        def button(event, *_):
+            self.events.append(event)
+            down[0] = event == draw.win32con.MOUSEEVENTF_LEFTDOWN
+
+        capture = MagicMock()
+        capture.return_value.capture_region = lambda left, top, width, height: screen.crop(
+            (left, top, left + width, top + height))
+        window = {"handle": 7, "title": "Adsız - Paint", "program": program}
+        with patch.multiple(
+            draw, _find=MagicMock(return_value=window), _bring_to_front=MagicMock(return_value=True),
+            _canvas=MagicMock(return_value=None if area else self.AREA), _move=move, _take_pencil=MagicMock(),
+            ScreenCapture=capture, time=MagicMock(), win32api=MagicMock(
+                mouse_event=button, GetCursorPos=lambda: cursor),
+            win32gui=MagicMock(GetForegroundWindow=front, GetWindowRect=lambda _: (0, 0, 800, 600)),
+        ):
+            return draw.draw(
+                "Paint", svg or '<path d="M10 10 H90 V90"/><circle cx="50" cy="50" r="10"/>', area)
+
+    def test_every_line_is_checked_on_the_screen(self):
+        self.assertEqual(self.draw()["success"], True)
+        result = self.draw(ink=False)
+        self.assertEqual((result["success"], result["drawn_percent"]), (False, 0))
+
+    def test_shapes_keep_their_form_in_a_wide_canvas(self):
+        (corner, _), = draw._to_screen([[[0, 0], [100, 100]]], self.AREA)
+        self.assertEqual(corner, (220, 120))
+
+    def test_closed_shapes_hide_what_is_behind_them(self):
+        line, box = '<line x1="0" y1="50" x2="100" y2="50"/>', '<rect x="40" y="40" width="20" height="20"/>'
+        left, right, _ = svg.outlines(line + box)
+        self.assertAlmostEqual(left[-1][0], 40, delta=1)
+        self.assertAlmostEqual(right[0][0], 60, delta=1)
+        # In front of the box, or behind an open shape, the line stays whole
+        for text in (box + line, line + '<path d="M40 40 H60 V60 H40"/>'):
+            self.assertIn([(0, 50), (100, 50)], svg.outlines(text))
+
+    def test_path_commands_end_where_they_should(self):
+        for path, end in {
+            "M10 10 l5 5 h10 v-5": (25, 10), "M10,10 20 20": (20, 20), "M0 5C0 10 10 10 10 5S20 0 20 5": (20, 5),
+            "M0 10Q5 20 10 10T20 10": (20, 10), "M10 50A20 20 0 0150 50": (50, 50), "M5 5L9 5L9 9Z": (5, 5),
+        }.items():
+            x, y = svg.outlines(f"<path d='{path}'/>")[-1][-1]
+            self.assertAlmostEqual(x, end[0], msg=path)
+            self.assertAlmostEqual(y, end[1], msg=path)
+        # Half a circle above its two ends
+        self.assertAlmostEqual(min(y for _, y in svg.outlines('<path d="M10 50 A20 20 0 0 1 50 50"/>')[0]), 30, delta=0.5)
+
+    def test_objects_in_different_places_never_overlap(self):
+        def box(place, line):
+            xs, ys = zip(*draw._to_screen([line], self.AREA, place)[0])
+            return min(xs), min(ys), max(xs), max(ys)
+
+        # The same drawing, wide or tall, wherever the model put it on its own square
+        for line in ([[0, 40], [100, 60]], [[45, 0], [55, 100]]):
+            for places in (("left half", "right half"), ("left third", "middle third", "right third")):
+                boxes = [box(place, line) for place in places]
+                self.assertTrue(all(a[2] < b[0] for a, b in zip(boxes, boxes[1:])))
+                self.assertEqual(len({bottom for *_, bottom in boxes}), 1)
+                for corner in ("top left corner", "top right corner"):
+                    self.assertLess(box(corner, line)[3], min(top for _, top, *_ in boxes))
+        self.assertGreater(box("top right corner", [[0, 0], [9, 9]])[0], 550)
+
+    def test_only_drawing_programs_and_their_own_area(self):
+        with self.assertRaises(PermissionError):
+            self.draw(program="explorer")
+        with self.assertRaises(ValueError):
+            self.draw(area=[0, 0, 5000, 400])
+        half_written = '<circle cx="50" cy="50" r="9"/> line 8,86 22,86'
+        for bad in ("a house", half_written, "circle 33,73 7", '<path d="L 5 5"/>', '<path d="M1 1 C 5"/>', '<line x1="150" x2="200"/>',
+                    '<rect transform="scale(2)" width="5" height="5"/>', '<circle r="9999"/>',
+                    '<polyline points="%s"/>' % ("1,1 " * 5000)):
+            with self.assertRaises(ValueError):
+                self.draw(svg=bad)
+        self.assertEqual(self.events, [])
+
+    def clear(self, works=True, front=7, program="mspaint"):
+        screen, keys = Image.new("RGB", (800, 600), "white"), []
+        ImageDraw.Draw(screen).line([(200, 200), (400, 400)], fill="black", width=2)
+
+        def press(*pressed):
+            keys.append(pressed)
+            if works and keys[-2:] == [("ctrl", "a"), ("delete",)]:
+                screen.paste("white", (0, 0, 800, 600))
+
+        capture = MagicMock()
+        capture.return_value.capture_region = lambda left, top, width, height: screen.crop(
+            (left, top, left + width, top + height))
+        with patch.multiple(
+            draw, _find=MagicMock(return_value={"handle": 7, "title": "Paint", "program": program}),
+            _bring_to_front=MagicMock(return_value=True), _canvas=MagicMock(return_value=self.AREA),
+            _move=MagicMock(), ScreenCapture=capture, time=MagicMock(),
+            win32api=MagicMock(GetCursorPos=lambda: (50, 50)), pyautogui=MagicMock(hotkey=press),
+            win32gui=MagicMock(GetForegroundWindow=lambda: front, GetWindowRect=lambda _: (0, 0, 800, 600)),
+        ):
+            try:
+                return draw.clear("Paint")
+            finally:
+                self.keys = keys
+
+    def test_clearing_is_checked_on_the_screen(self):
+        self.assertTrue(self.clear()["success"])
+        self.assertFalse(self.clear(works=False)["success"])
+
+    def test_clearing_never_presses_keys_in_another_window(self):
+        for wrong, error in (({"front": 99}, RuntimeError), ({"program": "explorer"}, PermissionError)):
+            with self.assertRaises(error):
+                self.clear(**wrong)
+            self.assertEqual(self.keys, [])
+
+    def test_button_is_released_when_drawing_stops(self):
+        calls = iter([7] * 5)
+        with self.assertRaises(RuntimeError):
+            self.draw(front=lambda: next(calls, 99))
+        self.assertEqual(self.events[-1], draw.win32con.MOUSEEVENTF_LEFTUP)
+        with self.assertRaises(draw.pyautogui.FailSafeException):
+            self.draw(cursor=(0, 0))
+        self.assertEqual(self.events, [])
 
 
 class MiddlewareTests(unittest.IsolatedAsyncioTestCase):

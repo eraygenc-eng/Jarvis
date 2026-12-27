@@ -49,6 +49,8 @@ _TOOLS = {
     "window_list": "açık pencerelere bakıyorum",
     "window_change": "pencereyi ayarlıyorum",
     "window_side_by_side": "pencereleri yan yana diziyorum",
+    "window_draw": "çizim yapıyorum",
+    "window_clear_drawing": "çizimi siliyorum",
     "screen_lock": "ekranı kilitliyorum",
     "theme_read": "temaya bakıyorum",
     "theme_set": "temayı değiştiriyorum",
