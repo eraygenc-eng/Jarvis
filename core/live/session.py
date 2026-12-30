@@ -11,6 +11,7 @@ import sys
 import time
 import traceback
 
+from core.live.background import CodingJob, job_command
 from core.live.commands import Command, interpret_with_model, parse_command, plain, split_resume
 from core.live.task import CURRENT, LiveTask
 from core.router import HotelWorkflowError, Workflow
@@ -70,14 +71,29 @@ class LiveSession:
         self._confirm_lock = asyncio.Lock()
         self._interpret_lock = asyncio.Lock()
         self._background: set[asyncio.Task] = set()
+        self.job = CodingJob(self.emit, self._wait_for_no_question)
+        self._exit_warned = False
 
     # User input
 
     def handle_line(self, line: str) -> None:
         text = line.strip()
 
-        if plain(text) == "exit":
+        leaving = plain(text) == "exit"
+        warned, self._exit_warned = self._exit_warned, leaving and self.job.running
+        if self._exit_warned and not warned:
+            self.emit(
+                f"{self.job.name} hâlâ kod yazıyor. Çıkarsan o iş de durur ve yarım kalır. "
+                "Yine de çıkmak için tekrar 'exit' yaz."
+            )
+        elif leaving:
             self.close()
+        elif self.job.running and (command := job_command(text)):
+            if command == "cancel":
+                self.emit("Kod görevini durduruyorum.")
+                self.job.cancel()
+            else:
+                self.emit(self.job.status())
         elif self._question is not None:
             self._answer(text)
         elif not text:
@@ -88,9 +104,27 @@ class LiveSession:
                 self.current.cancel()
                 self.emit("Tamam, onu da iptal ettim.")
                 return
+            if self.current is None and self.job.running and self._answer_about_job(text):
+                return
             self.submit(text)
         else:
             self._control(text, self.current)
+
+    def _answer_about_job(self, text: str) -> bool:
+        """Only the coding job runs, so "iptal" and "ne durumdasın" need an answer."""
+        command = parse_command(text)
+        # An open question, such as the airport, can be cancelled by the agent
+        if command == Command("cancel") and not (self.waiting_for_answer or self.queue):
+            self.emit("Şu an önümde başka iş yok. " + self.job.status())
+        elif command == Command("status"):
+            self.emit(self.job.status())
+        else:
+            return False
+        return True
+
+    async def _wait_for_no_question(self) -> None:
+        while self._question is not None and not self.closing:
+            await asyncio.sleep(0.1)
 
     def submit(self, text: str) -> None:
         """Start a request now. It also answers a question that is still open."""
@@ -215,6 +249,8 @@ class LiveSession:
             self._cancel()
         elif kind == "status":
             self.emit(task.status() if not task.finished else "Görev az önce bitti.")
+            if self.job.running:
+                self.emit(self.job.status())
         elif kind == "unclear":
             self.emit(
                 f"Şunu tam anlayamadım: \"{text}\". Görevi değiştirmedim. "
@@ -251,6 +287,7 @@ class LiveSession:
         self.emit(
             "İptal ediyorum, yeni adım atmayacağım."
             + (f" Sıradaki {waiting} işi de sildim." if waiting else "")
+            + (" Arka plandaki kod görevi sürüyor." if self.job.running else "")
         )
         self._stop_current()
 
@@ -392,6 +429,8 @@ class LiveSession:
                     continue
                 await self._run(request)
         finally:
+            self.closing = True
+            await self.job.close()
             for job in list(self._background):
                 job.cancel()
             await asyncio.gather(*self._background, return_exceptions=True)
@@ -405,7 +444,8 @@ class LiveSession:
     async def _run(self, request: Request) -> None:
         self._idle.clear()
         task = LiveTask(
-            request.text, emit=self.emit, confirm=self.confirm, restarted=request.restarted,
+            request.text, emit=self.emit, confirm=self.confirm, job=self.job,
+            restarted=request.restarted,
         )
         for note in request.notes:
             task.add_note(note)

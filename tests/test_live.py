@@ -14,6 +14,7 @@ from langchain_core.tools import tool
 from core.flight.agent import JarvisAgent
 from core.flight.browser import BrowserManager
 from core.live import session as live_session
+from core.live.background import job_command
 from core.live.console import input_line, read_lines
 from core.live.commands import Command, parse_command, read_model_answer, split_resume
 from core.live.progress import describe, describe_result
@@ -499,6 +500,118 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         await self.begin()
         self.session.handle_line("exit")
         await asyncio.wait_for(self.worker, 3)
+
+    # A coding job next to the normal tasks
+
+    async def begin_job(self, result=None):
+        """Start a coding job from a normal request, as coding_delegate does."""
+        self.finish = asyncio.Event()
+
+        async def work():
+            waiting = {asyncio.ensure_future(self.finish.wait()),
+                       asyncio.ensure_future(current().wait_until_stopped())}
+            await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
+            for future in waiting:
+                future.cancel()
+            return result or {"success": True, "changed_files": ["a.html"], "answer": "hazır\x1b[2J"}
+
+        async def steps(prompt, task):
+            if prompt == "kod yaz":
+                task.job.start("ChatGPT", "C:/x/Oyun", work)
+            elif prompt == "uzun iş":
+                while not self.release.is_set():
+                    await task.checkpoint()
+                    await asyncio.sleep(0.005)
+            return f"bitti: {prompt}"
+
+        await self.start(steps)
+        self.session.handle_line("kod yaz")
+        await until(lambda: self.heard("bitti: kod yaz"))
+        self.assertTrue(self.session.job.running)
+
+    async def test_other_requests_run_during_a_coding_job(self):
+        await self.begin_job()
+        self.assertEqual(self.session.state, "ready")
+        self.assertIn("ChatGPT kod yazıyor", input_line(self.session)[0][1])
+        self.session.handle_line("sesi 40 yap")
+        await until(lambda: self.heard("bitti: sesi 40 yap"))
+        self.assertTrue(self.session.job.running)
+        self.finish.set()
+        await until(lambda: self.heard("KOD GÖREVİ BİTTİ"))
+        message = self.said[-1]
+        self.assertIn("a.html", message)
+        self.assertNotIn("\x1b", message)
+        self.assertNotIn("ChatGPT kod", input_line(self.session)[0][1])
+
+    async def test_cancel_stops_only_what_the_user_means(self):
+        await self.begin_job()
+        self.session.handle_line("uzun iş")
+        await until(lambda: self.session.current is not None)
+        self.session.handle_line("iptal")
+        await until(lambda: self.heard("İptal ettim"))
+        self.assertTrue(self.session.job.running)
+        # Nothing else runs now, so "iptal" must not stop the job silently
+        self.session.handle_line("iptal")
+        self.assertTrue(self.heard("Şu an önümde başka iş yok"))
+        self.assertTrue(self.session.job.running)
+
+        self.session.handle_line("uzun iş")
+        await until(lambda: self.session.current is not None)
+        self.session.handle_line("kod görevini iptal et")
+        await until(lambda: self.heard("Kod görevini durdurdum"))
+        self.assertFalse(self.session.current.stopped)
+        self.release.set()
+
+    async def test_status_failure_and_exit(self):
+        await self.begin_job({"success": False, "error": "usage limit"})
+        self.session.handle_line("kod ne durumda?")
+        self.assertIn("ChatGPT kod üzerinde", self.said[-1])
+        self.session.handle_line("exit")
+        self.assertFalse(self.session.closing)
+        self.assertIn("tekrar 'exit'", self.said[-1])
+        # Another message takes the first "exit" back
+        self.session.handle_line("kod ne durumda")
+        self.session.handle_line("exit")
+        self.assertFalse(self.session.closing)
+        self.finish.set()
+        await until(lambda: self.heard("TAMAMLANAMADI"))
+        self.assertTrue(self.heard("usage limit"))
+        self.session.handle_line("exit")
+        await asyncio.wait_for(self.worker, 3)
+
+    async def test_second_exit_stops_the_job(self):
+        await self.begin_job()
+        self.session.handle_line("exit")
+        self.session.handle_line("exit")
+        await asyncio.wait_for(self.worker, 3)
+        self.assertFalse(self.session.job.running)
+        self.assertTrue(self.heard("Kod görevini durdurdum"))
+
+    async def test_result_waits_until_a_confirmation_is_answered(self):
+        await self.begin_job()
+
+        async def ask(prompt, task):
+            return str(await task.confirm("file_delete", {"path": "a"}, "x"))
+
+        self.router.behavior = ask
+        self.session.handle_line("dosyayı sil")
+        await until(lambda: self.session.state == "confirm")
+        self.finish.set()
+        await asyncio.sleep(0.2)
+        self.assertFalse(self.heard("KOD GÖREVİ"))
+        self.session.handle_line("hayır")
+        await until(lambda: self.heard("KOD GÖREVİ BİTTİ"))
+
+    def test_messages_about_the_job(self):
+        for text, kind in (
+            ("Kod görevini iptal et", "cancel"), ("ChatGPT'yi durdur", "cancel"),
+            ("arka plandaki işi iptal et", "cancel"), ("kod bitti mi?", "status"),
+            ("kod görevini iptal etme", None), ("kodu durdurma", None),
+            ("kod görevinden vazgeçme", None), ("iptal", None), ("müziği durdur", None),
+            ("bana kod yaz", None), ("kodak fotoğraflarının durumu", None),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(job_command(text), kind)
 
 
 class AgentTests(unittest.IsolatedAsyncioTestCase):

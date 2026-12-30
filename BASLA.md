@@ -55,6 +55,8 @@ Jarvis bunları ekran görüntüsü almadan, doğrudan Windows üzerinden yapar.
 - **Dosyalar:** "Fatura dosyasını bul", "Masaüstünde Okul klasörü oluştur", "bunu Belgeler'e taşı"
 - **PowerShell:** Hazır aracı olmayan işler için kullanılır.
 
+- **Kod işleri:** "Online bir editör aç ve basit bir yılan oyunu yap" gibi küçük işleri Jarvis kendisi yazar. Çok dosyalı veya mevcut bir projedeki işleri onayınla ChatGPT'ye ya da Claude'a verir. "Bunu ChatGPT'ye yaptır" veya "kendin yap" dersen ona uyar. Kod arka planda yazılır, o sırada Jarvis'e başka işler verebilirsin. Bitince Jarvis haber verir. **kod ne durumda** durumu gösterir, **kod görevini iptal et** durdurur; yalnızca **iptal** yazmak kod görevine dokunmaz. Aynı anda tek bir kod görevi çalışır ve Jarvis'ten çıkınca o da durur. Yeni projeler Belgeler\Jarvis Projeleri klasörüne yazılır. ChatGPT için VS Code'daki ChatGPT eklentisi, Claude için ayrıca kurulmuş Claude Code gerekir. İçinde .env, şifre veya anahtar dosyası olan klasörler ve Jarvis'in kendi klasörü devredilmez.
+
 Dosya taşıma, adlandırma, silme, bilgisayarı kapatma ve her PowerShell komutu önce onay ister. Program çalıştırabilecek bir dosyayı açmak da onay ister. Silinen dosya Geri Dönüşüm Kutusu'na gider. Dosya araçları .env, şifre ve anahtar dosyalarına dokunmaz. Pano yalnızca istekte pano veya kopyalama geçerse okunur. Wi-Fi ve parlaklık desteklenmez.
 
 ## Kodun yerleşimi

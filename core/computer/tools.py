@@ -296,11 +296,30 @@ def powershell_run(command: str) -> dict:
     return run_powershell(command)
 
 
+# Coding
+
+@tool
+async def coding_delegate(
+    task: str, project: str, assistant: Literal["auto", "chatgpt", "claude"] = "auto",
+) -> dict:
+    """
+    Give a larger coding task to ChatGPT or Claude, which writes the files itself. Never use
+    it for a small program that you can write yourself. It can take many minutes.
+    task: everything the user asked for, complete, in the user's language, because the other
+    program sees nothing else.
+    project: a short name for a new project or an earlier one made this way, or the full path
+    of an existing folder. assistant: "auto" unless the user named one.
+    """
+    from core.computer.coding import delegate
+
+    return await delegate(task, project, assistant)
+
+
 COMPUTER_TOOLS = [
     audio_read, audio_set_volume, audio_set_mute, media_now_playing, media_control,
     computer_status,
     window_list, window_change, window_side_by_side, window_draw, window_clear_drawing, screen_lock, theme_read, theme_set,
     settings_open, clipboard_read, clipboard_write,
     file_search, file_open, folder_create, file_move, file_rename, file_delete,
-    power_change, powershell_run,
+    power_change, powershell_run, coding_delegate,
 ]

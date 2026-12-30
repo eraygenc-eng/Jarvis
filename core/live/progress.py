@@ -65,6 +65,7 @@ _TOOLS = {
     "file_delete": "dosyayı Geri Dönüşüm Kutusu'na gönderiyorum",
     "power_change": "bilgisayarın güç durumunu değiştiriyorum",
     "powershell_run": "PowerShell komutunu çalıştırıyorum",
+    "coding_delegate": "kod işini devrediyorum",
 }
 
 # Stopping during these leaves nothing behind.

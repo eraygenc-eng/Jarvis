@@ -5,6 +5,7 @@ from langchain.agents.middleware.types import AgentMiddleware
 from langchain_core.messages import SystemMessage, ToolMessage
 
 from core.computer.tools import COMPUTER_TOOLS
+from core.live.task import current
 from core.research.task_classifier import is_flight_request, normalize_text
 from core.router import Workflow, route
 
@@ -32,6 +33,17 @@ COMPUTER CONTROL
 - Never read, open or change .env, password or key files in any way.
 - Changing Wi-Fi and screen brightness is not supported. Say so instead of trying screenshots.
 - Report the values that the tool returned.
+
+CODING TASKS
+
+- Write small programs yourself, at once and without asking anyone: a simple game such as Snake, one page or one script, a short function, an explanation or a small fix. Never use coding_delegate for these.
+- Use coding_delegate for real projects: several files that belong together, a login or database, changes in an existing project folder, or long debugging. Also use it when the user asks for ChatGPT, Codex or Claude by name.
+- The user's own words decide. "Do it yourself" means no coding_delegate, also for a large task.
+- When the user wants code in an online editor, open one that needs no account and write the program yourself. Put the whole program into the clipboard with clipboard_write, click into the code area, press Control+A and then Control+V with browser_press_key. Do not type code with browser_type, because editors add brackets and spaces. Then run it and check the page before you say that it works.
+- If your own small program still fails after two corrections, say so and offer to hand it over.
+- coding_delegate shows its own confirmation. Call it directly and do not ask first in text.
+- When coding_delegate returns "started", the code is not written yet. Never say that it is finished. End your answer and do not check the folder.
+- When you talk about finished code of coding_delegate, say who wrote it and what was not tested. After a failure, do not start it again without being asked.
 """
 
 
@@ -52,8 +64,19 @@ class ComputerMiddleware(AgentMiddleware):
                 tool for tool in (request.tools or []) if getattr(tool, "name", None) not in _NAMES
             ]))
         before = request.system_message.text if request.system_message else ""
+        changes = {}
+        task = current()
+        job = task.job if task is not None else None
+        if job is not None and job.running:
+            # Hidden, so the user is not asked to allow something that cannot start
+            changes["tools"] = [
+                tool for tool in (request.tools or [])
+                if getattr(tool, "name", None) != "coding_delegate"
+            ]
         return await handler(request.override(
-            system_message=SystemMessage(content=before + COMPUTER_PROMPT)
+            system_message=SystemMessage(
+                content=before + COMPUTER_PROMPT + (job.prompt() if job is not None else "")
+            ), **changes,
         ))
 
     async def awrap_tool_call(self, request, handler):

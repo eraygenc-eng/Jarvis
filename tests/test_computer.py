@@ -40,7 +40,8 @@ class PermissionTests(unittest.TestCase):
             if evaluate_tool_call(name, {}).action == SecurityAction.CONFIRM
         }
         self.assertEqual(
-            asking, {"file_move", "file_rename", "file_delete", "power_change", "powershell_run"}
+            asking, {"file_move", "file_rename", "file_delete", "power_change", "powershell_run",
+                     "coding_delegate"}
         )
 
     def test_opening_a_program_asks(self):

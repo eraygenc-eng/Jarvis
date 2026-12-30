@@ -36,6 +36,9 @@ def input_line(session, columns: int = 80, finished: bool = False) -> list[tuple
         title += ": Jarvis cevabını bekliyor"
     elif state == "working" and task is not None:
         title += f" ({int(now - task.started_at)} sn): {task.activity}"
+    job = getattr(session, "job", None)
+    if job is not None and job.running:
+        title += f" | {job.name} kod yazıyor ({int(job.seconds)} sn)"
     dot = "○" if state == "working" and int(now / REFRESH_SECONDS) % 2 else "●"
     # A wrapped title would leave broken lines on the screen
     title = f"{dot} {title}"[:max(10, columns - 1)]
@@ -114,8 +117,11 @@ async def read_lines(prompt, session) -> None:
             except KeyboardInterrupt:
                 # Ctrl+C stops the task first and leaves Jarvis the second time.
                 if session.current is None or session.current.stopped:
-                    return
-                line = "iptal"
+                    if not session.job.running:
+                        return
+                    line = "exit"
+                else:
+                    line = "iptal"
             except EOFError:
                 return
             session.handle_line(line)

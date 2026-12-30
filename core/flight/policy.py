@@ -156,6 +156,8 @@ TOOL_PERMISSIONS = {
     "file_delete": ToolPermission.CONFIRM,
     "power_change": ToolPermission.CONFIRM,
     "powershell_run": ToolPermission.CONFIRM,
+    # Sends the task to another company's program, which then changes files
+    "coding_delegate": ToolPermission.CONFIRM,
 
     # Tools that are always blocked
     "browser_run_code_unsafe": ToolPermission.BLOCK,

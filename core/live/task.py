@@ -24,6 +24,8 @@ class LiveTask:
     emit: object = print
     # Asks the user a yes or no question and returns True only for yes
     confirm: object = None
+    # The coding job of the session, which can outlive this task
+    job: object = None
     # This request replaces one that the user changed while it was running
     restarted: bool = False
 

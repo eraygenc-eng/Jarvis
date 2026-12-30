@@ -18,9 +18,9 @@
     "core/flight/policy.py": {
       "original_path": "core/security/policy.py",
       "git_blob": "61000d533186d3079c61efe36bd4a88f1edd7f4a",
-      "sha256": "d389af3ef97b1b874e1789c919cc9cd4de853874391bf1c92da2e584fcf5c060",
+      "sha256": "879a2e9c87e87682adb00d76f09c67770565947afb5196ce95c2f5bce0b5830a",
       "reference_sha256": "73a663db7ed3c2e6d5aa9fe0b9fab81deb9fb7d991c1c7235d7c564822a37851",
-      "changed": "2026-12-26: Windows UI Automation tools added. Flight logic unchanged. 2026-12-26: Crash, confirmation and stuck-question fixes. 2026-12-27: Computer control tools added. They are hidden during flight searches."
+      "changed": "2026-12-26: Windows UI Automation tools added. Flight logic unchanged. 2026-12-26: Crash, confirmation and stuck-question fixes. 2026-12-27: Computer control tools added. They are hidden during flight searches. 2026-12-29: Permission for handing over coding tasks added."
     },
     "core/research/comparison_state.py": {
       "original_path": "core/research/comparison_state.py",
